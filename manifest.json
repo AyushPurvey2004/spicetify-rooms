@@ -1,0 +1,19 @@
+{
+  "name": "Rooms",
+  "description": "19 living styles, 38 fonts, seven lyric effects, snow, rain, petals, leaves and Christmas moods that follow the song, and a full-screen lyrics player with album art, all coloured by the song that is playing.",
+  "preview": "preview.png",
+  "main": "rooms.js",
+  "readme": "README.md",
+  "authors": [
+    {
+      "name": "AyushPurvey2004",
+      "url": "https://github.com/AyushPurvey2004"
+    }
+  ],
+  "tags": [
+    "theme",
+    "lyrics",
+    "fonts",
+    "fullscreen"
+  ]
+}

@@ -1,0 +1,13 @@
+# Marketplace loads rooms.js through jsDelivr, which caches a branch for 12 hours.
+# Clearing it on push means users get a fix the next time Spotify starts.
+name: Clear CDN cache
+on:
+  push:
+    branches: [main]
+    paths: [rooms.js]
+permissions: {}
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -fsS "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}@main/rooms.js"
