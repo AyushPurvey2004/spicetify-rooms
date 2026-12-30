@@ -20,10 +20,10 @@ Vinyl · Ripples · Starlight · Winter · Smoke · Light rays · Bokeh · Dunes
 Open **Marketplace** in Spotify, go to **Extensions**, sort by **Last updated**, find **Opaline** and press install.
 (The search box only looks through the cards that are already loaded.)
 
-Or by hand: put `rooms.js` in `%appdata%\spicetify\Extensions`, then run
+Or by hand: put `opaline.js` in `%appdata%\spicetify\Extensions`, then run
 
 ```
-spicetify config extensions rooms.js
+spicetify config extensions opaline.js
 spicetify apply
 ```
 

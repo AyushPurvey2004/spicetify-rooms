@@ -1,21 +1,23 @@
-# Marketplace loads rooms.js through jsDelivr, which caches a branch for 12 hours.
-# Clearing it on push means users get a fix the next time Spotify starts. Cleared too
-# early it stores the old file again, so this repeats until the new one is served.
+# Marketplace loads opaline.js through jsDelivr, which caches a branch for 12 hours.
+# Clearing it after a push means users get a fix the next time Spotify starts.
+# Cleared too early it stores the old file again, and only a few clears an hour
+# are allowed: so wait first, and leave long gaps between tries.
 name: Clear CDN cache
 on:
   push:
     branches: [main]
-    paths: [rooms.js, .github/workflows/purge.yml]
+    paths: [opaline.js]
 permissions: {}
 jobs:
   purge:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          want=$(curl -fsS "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/rooms.js" | sha256sum)
-          for i in $(seq 10); do
-            curl -fsS "https://purge.jsdelivr.net/gh/$GITHUB_REPOSITORY@main/rooms.js"
-            sleep 20
-            [ "$(curl -fsS "https://cdn.jsdelivr.net/gh/$GITHUB_REPOSITORY@main/rooms.js" | sha256sum)" = "$want" ] && exit 0
+          want=$(curl -fsS "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/opaline.js" | sha256sum)
+          for i in 1 2 3 4; do
+            sleep 300
+            curl -fsS "https://purge.jsdelivr.net/gh/$GITHUB_REPOSITORY@main/opaline.js"
+            sleep 300
+            [ "$(curl -fsS "https://cdn.jsdelivr.net/gh/$GITHUB_REPOSITORY@main/opaline.js" | sha256sum)" = "$want" ] && exit 0
           done
           exit 1

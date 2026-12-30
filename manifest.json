@@ -2,7 +2,7 @@
   "name": "Opaline",
   "description": "19 living styles, 38 fonts, seven lyric effects, snow, rain, petals, leaves and Christmas moods that follow the song, and a full-screen lyrics player with album art, all coloured by the song that is playing.",
   "preview": "preview.png",
-  "main": "rooms.js",
+  "main": "opaline.js",
   "readme": "README.md",
   "authors": [
     {
