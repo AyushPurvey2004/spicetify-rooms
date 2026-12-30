@@ -1,6 +1,6 @@
-// NAME: Rooms
-// AUTHOR: AyushPurvey2004
-// VERSION: 1.23.0
+// NAME: Opaline
+// AUTHOR: Mr.@10ne
+// VERSION: 1.24.0
 // DESCRIPTION: Moving styles, fonts and a full-screen lyrics player for Spotify, coloured by whatever is playing.
 
 (function Rooms() {
@@ -1980,9 +1980,9 @@ void main(){
       Font: ['M7 2h2l5 12h-2.300l-1.200-3h-5l-1.200 3H2zm1 2.800L6.300 9h3.400z', card('Font', item('Font', 'For titles and lyrics. Shift + F: next font.', row('font', [...FONTS, SURPRISE], setFont), true))],
       Lyrics: ['M1 3h14v2H1zM1 7h10v2H1zM1 11h12v2H1z', card('Language', item('Hinglish lyrics', 'Hindi, Punjabi, Haryanvi, Tamil and other scripts in English letters, to sing along. Off: the original script.', toggle('hinglish', flag('hinglish')))), card('Look', item('Lyrics in full screen', 'Off: only the album, large in the middle.', toggle('lyrics', flag('lyrics'))), pick('words', 'What the sung word, and the mouse in full screen, leave behind.', true), pick('cover', 'Where the album sits in full screen.')),
         card('Timing', item('Lyrics timing', 'If the light is behind the singer, move this to the right.', el('div', { className: 'rooms-sync' }, 'Later', sync, 'Earlier', said), true))],
-      Extras: ['M7 1h2v6h6v2H9v6H7V9H1V7h6z', card('Extras', item('Rooms lyrics in the sidebar', 'Our font, effect and Hinglish there. Off: the lyrics of Spotify or Spicy Lyrics.', toggle('npv', flag('npv'))), item('Glowing sidebar', 'Our moving background in the song panel on the right.', toggle('side', flag('side'))), item('Walkthrough', 'What everything does, in five short steps.', el('div', { className: 'rooms-row' }, el('button', { type: 'button', textContent: 'Show again', onclick(e) { togglePopup(e); showTour(); } }))))]
+      Extras: ['M7 1h2v6h6v2H9v6H7V9H1V7h6z', card('Extras', item('Opaline lyrics in the sidebar', 'Our font, effect and Hinglish there. Off: the lyrics of Spotify or Spicy Lyrics.', toggle('npv', flag('npv'))), item('Glowing sidebar', 'Our moving background in the song panel on the right.', toggle('side', flag('side'))), item('Walkthrough', 'What everything does, in five short steps.', el('div', { className: 'rooms-row' }, el('button', { type: 'button', textContent: 'Show again', onclick(e) { togglePopup(e); showTour(); } }))))]
     };
-    const box = el('div', { className: 'rooms-settings' }), tabs = el('div', { className: 'rooms-tabs', role: 'tablist' }, el('small', { textContent: 'Rooms' }), el('h2', { textContent: 'Settings' }));
+    const box = el('div', { className: 'rooms-settings' }), tabs = el('div', { className: 'rooms-tabs', role: 'tablist' }, el('small', { textContent: 'Opaline' }), el('h2', { textContent: 'Settings' }));
     const body = el('div', { className: 'rooms-body' }), title = el('h2');
     const open = name => {
       settings.tab = title.textContent = name;
@@ -2017,9 +2017,9 @@ void main(){
 
   /* A new install is shown round once; Extras has a button to see it again. */
   const STEPS = [
-    ['Welcome to Rooms', null, ['Spotify now takes its colours from the album that is playing.', 'Everything starts on Surprise me: a new style, font and lyrics effect with every song.', 'Keep what you like: choose it once in Settings and it stays.']],
+    ['Welcome to Opaline', null, ['Spotify now takes its colours from the album that is playing.', 'Everything starts on Surprise me: a new style, font and lyrics effect with every song.', 'Keep what you like: choose it once in Settings and it stays.']],
     ['Settings', () => styleButton, ['This button opens them: style, colours, mood, speed, font and lyrics.', 'Rest the mouse on an option to see it on the whole app; click to keep it.', 'Shift + B: next style. Shift + F: next font.', 'Style “Off” and font “Spotify” bring the normal look back.']],
-    ['Full screen', () => barButtons.querySelector('.rooms-open:not([aria-label])'), ['Rooms opens the album and its lyrics over the whole screen.', 'Move the mouse to see the controls on the album; scroll over it for the volume.', 'Click a line of the lyrics to jump to it. Esc closes.']],
+    ['Full screen', () => barButtons.querySelector('.rooms-open:not([aria-label])'), ['This button opens the album and its lyrics over the whole screen.', 'Move the mouse to see the controls on the album; scroll over it for the volume.', 'Click a line of the lyrics to jump to it. Esc closes.']],
     ['Lyrics', () => pageButton, ['Lyrics opens them in the normal window. They are in the song panel on the right as well.', 'Hindi, Punjabi and other scripts are written in English letters. Settings, Lyrics switches back.', 'Too early or late? Move Lyrics timing in the same place.', 'Songs without lyrics on Spotify are looked up at LRCLIB; some scripts are spelled by Google Translate.']],
     ['Moods', () => styleButton, ['Snow, rain, petals, leaves and more, if you want them: Settings, Mood.', 'In full screen they gather on the album. Sweep them off with the mouse.', 'Pausing the song slows everything down, to spare your computer.']]
   ];
@@ -2039,7 +2039,7 @@ void main(){
       el('ul', {}, ...lines.map(textContent => el('li', { textContent }))),
       el('div', { className: 'rooms-row' }, last ? el('span') : button('Skip', endTour), ...(n ? [button('Back', () => showTour(n - 1))] : []), next));
     tour.setAttribute('role', 'dialog');
-    tour.setAttribute('aria-label', 'Rooms walkthrough');
+    tour.setAttribute('aria-label', 'Opaline walkthrough');
     document.body.append(tour);
     if (where) where().classList.add('rooms-here');
     next.focus({ preventScroll: true });
@@ -2658,15 +2658,15 @@ void main(){
 
   /* Spicetify's own Topbar and Playbar slots depend on class names it has not
      mapped for every Spotify release, so attach to Spotify's test ids instead. */
-  const pageButton = el('button', { type: 'button', className: 'rooms-open', title: 'Lyrics here, in the normal window', ariaLabel: 'Rooms lyrics', textContent: 'Lyrics',
+  const pageButton = el('button', { type: 'button', className: 'rooms-open', title: 'Lyrics here, in the normal window', ariaLabel: 'Opaline lyrics', textContent: 'Lyrics',
     onclick() { if (player) closePlayer(); else openPlayer(null, true); } });
   const barButtons = el('span', { id: 'rooms-buttons' },
     el('button', { type: 'button', className: 'rooms-open', title: 'Full screen with album art and lyrics', onclick: openPlayer,
-      innerHTML: icon('M1 3h7v7H1zM10 3h5v1.5h-5zm0 2.75h5v1.5h-5zM10 8.5h3v1.5h-3zM1 12h14v1.5H1z') + 'Rooms' }));
+      innerHTML: icon('M1 3h7v7H1zM10 3h5v1.5h-5zm0 2.75h5v1.5h-5zM10 8.5h3v1.5h-3zM1 12h14v1.5H1z') + 'Opaline' }));
   barButtons.append(pageButton);
   barButtons.style.cssText = 'display:inline-flex;align-items:center;flex:none';
   const styleButton = el('div', { id: 'rooms-topbar' },
-    iconButton('Rooms: style and font', 'M1 2h2v12H1zm4 0h2v12H5zm4 0h2v12H9zm4 0h2v12h-2z', togglePopup));
+    iconButton('Opaline: style and font', 'M1 2h2v12H1zm4 0h2v12H5zm4 0h2v12H9zm4 0h2v12h-2z', togglePopup));
 
   function mount() {
     mountSide();
