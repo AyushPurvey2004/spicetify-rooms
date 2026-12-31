@@ -1,6 +1,6 @@
-// NAME: Opaline
+// NAME: Room Alone
 // AUTHOR: Mr.@10ne
-// VERSION: 1.24.0
+// VERSION: 1.33.0
 // DESCRIPTION: Moving styles, fonts and a full-screen lyrics player for Spotify, coloured by whatever is playing.
 
 (function Rooms() {
@@ -40,20 +40,71 @@
   const flag = name => localStorage.getItem('rooms:' + name) !== 'off';
   /* Settings with a few choices; the third entry is the default. */
   const CHOICES = {
-    palette: ['Palette', [['classic', 'Classic blend'], ['album', 'True album'], ['signature', 'Premium']], 'album'],
+    palette: ['Palette', [['classic', 'Classic'], ['album', 'True album'], ['signature', 'Premium']], 'album'],
     tone: ['Strength', [['dark', 'Deep'], ['premium', 'Balanced'], ['bright', 'Vivid']], 'premium'],
     visible: ['Visibility', [['subtle', 'Subtle'], ['medium', 'Medium'], ['high', 'High']], 'medium'],
     speed: ['Speed', [['slow', 'Slow'], ['medium', 'Medium'], ['fast', 'Fast']], 'fast'],
     buttons: ['Buttons', [['glass', 'Glass'], ['dark', 'Dark glass'], ['metal', 'Premium metal']], 'glass'],
     ribs: ['Fluted pattern', [['straight', 'Straight'], ['across', 'Horizontal'], ['slant', 'Slanted'], ['cross', 'Crossed'], ['wave', 'Waves'], ['surprise', 'Surprise me']], 'surprise'],
-    fall: ['Mood', [['none', 'None'], ['snow', '❄ Snow'], ['romantic', '♥ Romantic'], ['autumn', '🍁 Autumn'], ['rain', '☂ Rain'], ['ocean', '🫧 Ocean'], ['night', '✨ Summer night'], ['christmas', '🎄 Christmas']], 'none'],
+    power: ['Power', [['light', 'Light'], ['balanced', 'Balanced'], ['boost', 'Boost']], 'balanced'],
+    fall: ['Mood', [['none', 'None'], ['snow', '❄ Snow'], ['romantic', '♥ Romantic'], ['autumn', '🍁 Autumn'], ['rain', '☂ Rain'], ['ocean', '🫧 Ocean'], ['night', '✨ Summer night'], ['christmas', '🎄 Christmas'], ['sunny', '☀ Sunny'], ['season', '🗓 By the season']], 'none'],
     cover: ['Album side', [['left', 'Left'], ['right', 'Right']], 'left'],
     words: ['Lyrics effect', [['sparkle', 'Sparkle'], ['dust', 'Gold dust'], ['comet', 'Comet'], ['glow', 'Soft glow'], ['shooting', 'Shooting stars'], ['fireflies', 'Fireflies'], ['petals', 'Petals'], ['surprise', 'Surprise me'], ['none', 'None']], 'surprise']
   };
   const stored = name => { const saved = localStorage.getItem('rooms:' + name), [, list, first] = CHOICES[name]; return list.some(c => c[0] === saved) ? saved : first; };
   const trial = {};                                    // shown only while the mouse rests on an option
   const choice = name => trial[name] || stored(name);
+  /* By the season: sun in the warm months, rain in the monsoon, falling leaves, snow, Christmas at the
+     end of December and hearts in February. Half a year apart south of the equator. */
+  function season(now = new Date()) {
+    const month = now.getMonth(), south = /^(Australia|Antarctica)|Auckland|Johannesburg|Harare|Maputo|Sao_Paulo|Argentina|Buenos_Aires|Santiago|Montevideo|Asuncion|La_Paz|Lima/.test(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    if (month === 1) return 'romantic';
+    if (month === 11 && now.getDate() > 15) return 'christmas';
+    return (south ? ['sunny', '', 'autumn', 'autumn', 'autumn', 'snow', 'snow', 'snow', 'sunny', 'sunny', 'sunny', 'sunny'] : ['snow', '', 'sunny', 'sunny', 'sunny', 'sunny', 'rain', 'rain', 'autumn', 'autumn', 'autumn', 'snow'])[month];
+  }
+  const mood = () => (choice('fall') === 'season' ? season() : choice('fall'));
   let player = null, suspended = false, room = 'off', font = 'default';
+
+  /* Everything that moves hangs on this one loop, so all of it stops when nobody can see it:
+     Spotify minimised, hidden or behind a locked screen, another program in use on the only
+     screen, or the music paused and nothing touched for two minutes. With a second monitor
+     Spotify may well be in sight while another program is used, so there it runs on. The pop-out
+     lends its own clock while the main window is hidden (always: pieces it needs). */
+  const moving = new Map();
+  /* Milliseconds between two pictures. A 240 Hz screen would otherwise wake Spotify 240 times a second. */
+  const GAPS = { light: { back: 66, mood: 50, side: 50, words: 33 }, balanced: { back: 33, mood: 33, side: 33, words: 16 }, boost: { back: 16, mood: 16, side: 16, words: 8 } };
+  let nap = false, clockwork = null, beat = 0, frame = 0, touched = Date.now(), here = 0;
+  function animate(draw, kind, always = false) {
+    moving.set(draw, { kind, always, last: 0 });
+    return () => moving.delete(draw);
+  }
+  function pulse() {
+    const now = performance.now(), gaps = GAPS[choice('power')];
+    let next = 100;
+    for (const [draw, its] of [...moving]) {
+      if (nap && !its.always) continue;
+      const gap = gaps[its.kind];
+      if (now - its.last > gap - 3) { its.last = now; try { draw(now); } catch (e) { reportError(e); } }
+      next = Math.min(next, its.last + gap - now);
+    }
+    // Sleep until shortly before the next picture is due, then draw in step with the screen.
+    beat = clockwork.setTimeout(() => { beat = 0; frame = clockwork.requestAnimationFrame(pulse); }, Math.max(0, next - 5));
+  }
+  function rest() {
+    const on = flag('rest'), idle = on && !playing() && Date.now() - touched > 120000, was = nap;
+    // The mouse over the window shows that it is in sight, beside the other program.
+    const away = !document.hasFocus() && !screen.isExtended && Date.now() - here > 2500;
+    nap = idle || (on && (away || document.hidden || screenX < -10000));      // Windows moves a minimised window out there
+    root.toggleAttribute('data-rooms-nap', nap);
+    const next = !nap ? window : mini && !idle ? mini.window : null;
+    if (next !== clockwork) {
+      if (clockwork) { clockwork.clearTimeout(beat); clockwork.cancelAnimationFrame(frame); }
+      clockwork = next;
+      if (next) frame = next.requestAnimationFrame(pulse);
+    }
+    if (was && !nap) refresh();
+  }
+  const touch = () => { touched = Date.now(); if (nap) rest(); };
 
   const FONT_KEY = 'rooms:font';
   /* id, label, heading face, text face. All free (OFL) from Google Fonts. */
@@ -128,7 +179,8 @@ html[data-room] #rooms-ambient{ display:block; }
 /* Vinyl: one record, larger than the window, turning as a whole round its label. */
 #rooms-record{ position:fixed; inset:0; z-index:-1; overflow:hidden; opacity:0; visibility:hidden; transition:opacity .8s, visibility .8s; pointer-events:none; }
 html[data-room="vinyl"] #rooms-record{ opacity:1; visibility:visible; }
-#rooms-record .turning{ position:absolute; left:var(--x); top:var(--y); width:var(--disc); height:var(--disc); translate:-50% -50%; will-change:transform; animation:rooms-spin 40s linear infinite; }
+#rooms-record .turning{ position:absolute; left:var(--x); top:var(--y); width:var(--disc); height:var(--disc); translate:-50% -50%; }
+html[data-room="vinyl"] #rooms-record .turning{ will-change:transform; animation:rooms-spin 40s linear infinite; }     /* only while it is seen: it would wake the whole window */
 #rooms-record canvas{ position:absolute; inset:0; width:100%; height:100%; opacity:var(--show); transition:opacity .5s; }
 /* The light and the grooves' shadows stand still, as on a real record. */
 #rooms-record::before{ content:''; position:absolute; inset:0; z-index:1; will-change:transform; background:
@@ -143,6 +195,7 @@ html[data-rooms-player] #rooms-record{ z-index:9998; }
 html[data-rooms-player] #rooms-record img{ filter:brightness(.42); }
 html[data-rooms-player] #rooms-record text{ opacity:.62; }
 @keyframes rooms-spin{ to{ transform:rotate(1turn); } }
+html[data-rooms-nap] :is(#rooms-record *, .rooms-here){ animation-play-state:paused !important; }
 @media (prefers-reduced-motion: reduce){ #rooms-record .turning{ animation:none; } }
 #rooms-water{ position:absolute; inset:0; width:100%; height:100%; border-radius:16px; pointer-events:none; transition:opacity .5s; }
 #rooms-snow{ position:fixed; inset:0; z-index:10000; width:100vw; height:100vh; pointer-events:none; }
@@ -170,12 +223,12 @@ html[data-room] body,
 html[data-room] [data-rooms-area="root"]{ background:transparent !important; }
 
 /* The moving background fills the window; the page, both sidebars and the bottom bar float on it as glass.
-   The top bar is one plain sheet in the theme's colour. */
+   So do the buttons of the top bar, which has no sheet of its own: the background runs up to the corners. */
 html[data-room] [data-rooms-area="root"]{ --panel-gap:14px !important; --now-playing-bar-height:84px; }
 html[data-room] [data-rooms-area]:not([data-rooms-area="root"]){ --background-base:transparent; }
 html[data-room] :is([data-rooms-area="main-view"], [data-rooms-area="left-sidebar"], [data-rooms-area="right-sidebar"], [data-rooms-area="now-playing-bar"]){
   --npb-shared-border-radius:26px;
-  background-color:color-mix(in srgb, var(--lux-ground) var(--sheet, 34%), transparent) !important;
+  background-color:color-mix(in srgb, var(--lux-ground) calc(var(--veil, 34%) + var(--more, 0%)), transparent) !important;
   background-image:linear-gradient(180deg,
     color-mix(in srgb, var(--lux-cream) 15%, transparent) 0%,
     color-mix(in srgb, var(--lux-cream) 7%, transparent) 46%,
@@ -185,19 +238,25 @@ html[data-room] :is([data-rooms-area="main-view"], [data-rooms-area="left-sideba
              inset 0 0 0 1px color-mix(in srgb, var(--lux-metal) 26%, transparent),
              inset 0 1px 0 color-mix(in srgb, var(--lux-metal-high) 34%, transparent);
 }
-html[data-room] [data-rooms-area="right-sidebar"]{ --sheet:46%; --clear:34%; }
+html[data-room] [data-rooms-area="right-sidebar"]{ --more:12%; --clear:34%; }
+/* Visibility: how much of the background comes through the panels. */
+html[data-rooms-visible="subtle"]{ --veil:64%; --haze:30%; }
+html[data-rooms-visible="high"]{ --veil:6%; --haze:-28%; }
 /* Spotify stretches these two bars to the window's edge. */
-html[data-room] [data-rooms-area="global-nav"]{ margin:calc(-1 * var(--panel-gap)) 0 0 !important; height:72px; }
-html[data-room] [data-rooms-area="global-nav"]{ background:var(--lux-ground) !important; box-shadow:0 0 0 14px var(--lux-ground) !important; }
-html[data-room] [data-rooms-area="global-nav"][data-rooms-tall]{ margin:calc(-1 * var(--panel-gap)) 0 !important; height:76px; box-shadow:14px 0 var(--lux-ground), -14px 0 var(--lux-ground) !important; }
+html[data-room] [data-rooms-area="global-nav"]{ margin:calc(var(--rooms-lift, 1) * -1 * var(--panel-gap)) 0 calc(-1 * var(--panel-gap)) !important; height:76px; background:none !important; box-shadow:none !important; }
 /* The list under the search field: solid, so the page never shows through it. */
 html[data-room] [data-rooms-area="global-nav"] [role="listbox"] > *{ --background-elevated-highlight:color-mix(in srgb, var(--lux-ground) 82%, var(--lux-mid)); border-radius:20px; box-shadow:0 0 0 1px color-mix(in srgb, var(--lux-metal) 30%, transparent), 0 24px 60px -12px rgba(0,0,0,.8); }
 html[data-room] [data-rooms-area="now-playing-bar"]{ margin:0 !important; padding:4px 10px; }
 html[data-room] :is([data-rooms-area="left-sidebar"], [data-rooms-area="right-sidebar"]){ overflow:clip; overflow-clip-margin:14px; }
 html[data-room] [data-rooms-area="main-view"]{ overflow:clip; }
+/* The library's list ends where its glass ends, round corners included; only the drag handle beside it may stick out. */
+html[data-room] [data-rooms-area="left-sidebar"] :is(.main-navBar-mainNav, .main-yourLibraryX-entryPoints),
+html[data-room] [data-rooms-area="right-sidebar"] > :not([class*="LayoutResizer"]), html[data-room] [data-npv-root]{ border-radius:26px; overflow:clip; }
+/* Spotify shades the ends of a row of cards with the page's solid colour. On glass that shows as a dark box. */
+html[data-room] [data-rooms-area="main-view"] .search-searchCategory-contentArea::before, html[data-room] [data-rooms-area="main-view"] .search-searchCategory-contentArea::after{ display:none; }
 
 html[data-room="liquid"] :is([data-rooms-area="main-view"], [data-rooms-area="left-sidebar"], [data-rooms-area="right-sidebar"], [data-rooms-area="now-playing-bar"]){
-  background:linear-gradient(150deg, rgba(255,255,255,.07), transparent 34%, transparent 70%, rgba(255,255,255,.05)), color-mix(in srgb, var(--lux-ground) var(--clear, 0%), transparent) !important;
+  background:linear-gradient(150deg, rgba(255,255,255,.07), transparent 34%, transparent 70%, rgba(255,255,255,.05)), color-mix(in srgb, var(--lux-ground) max(0%, calc(var(--clear, 0%) + var(--haze, 0%))), transparent) !important;
   box-shadow:0 18px 40px -20px rgba(0,0,0,.55), inset 1px 1px 0 rgba(255,255,255,.38), inset -1px -1px 0 rgba(255,255,255,.2), inset 0 0 14px rgba(255,255,255,.07); }
 
 /* Playlist, album and artist pages: no coloured slab, a big rounded cover, a calm title. */
@@ -225,25 +284,38 @@ html[data-room] .main-trackList-rowImage{ border-radius:10px; }
 html[data-room] .main-trackList-trackListHeader{ --background-highlight:color-mix(in srgb, var(--lux-ground) 90%, transparent); }
 
 /* Library, search box, cards, Now Playing. */
-html[data-room] .main-topBar-searchBar{ border-radius:17px !important; background:color-mix(in srgb, var(--lux-cream) 13%, transparent) !important; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--lux-cream) 26%, transparent) !important; }
-html[data-room] .main-globalNav-searchInputContainer:focus-within .main-topBar-searchBar{ background:color-mix(in srgb, var(--lux-cream) 18%, transparent) !important; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--lux-metal) 60%, transparent) !important; }
+html[data-room] .main-topBar-searchBar{ border-radius:17px !important; background:var(--rooms-pane) !important; box-shadow:var(--rooms-rim) !important; }
+html[data-room] .main-globalNav-searchInputContainer:focus-within .main-topBar-searchBar{ box-shadow:inset 0 0 0 1.5px color-mix(in srgb, var(--lux-metal) 70%, transparent) !important; }
 html[data-room] :is(.main-yourLibraryX-listItem, .main-yourLibraryX-libraryItemContainer) :is([role="button"], [role="group"], .main-yourLibraryX-listItemGroup){ border-radius:13px; }
 html[data-room] [data-rooms-area="left-sidebar"] img:not([class*="circle" i]){ border-radius:10px; }
 html[data-room] .main-card-card{ border-radius:18px; }
 html[data-room] .main-card-imageContainer :is(img, div){ border-radius:13px; }
 html[data-room] .main-nowPlayingWidget-coverArtContainer, html[data-room] .main-nowPlayingWidget-coverArt img{ border-radius:14px !important; }
-html[data-room] .main-nowPlayingView-section{ border-radius:18px; background-color:color-mix(in srgb, var(--lux-cream) 7%, transparent); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--lux-metal) 18%, transparent); }
+/* Every box of the right bar (credits, queue, tours, the artist) takes its colour from these two. */
+html[data-room] [data-npv-root]{ --section-background-base:color-mix(in srgb, var(--lux-cream) 8%, transparent) !important; --section-border-radius:18px !important; }
+html[data-room] .main-nowPlayingView-section{ border-radius:18px; background-color:color-mix(in srgb, var(--lux-cream) 8%, transparent); }
+html[data-room] .main-nowPlayingView-aboutArtist{ background:none; }
+/* The bar at its top is clear at first and closes once you scroll, or the song's name would show through it. */
+html[data-room] .main-nowPlayingView-headerContainerV2{ --background-base:color-mix(in srgb, var(--lux-ground) 78%, var(--lux-mid)) !important; }
+/* Song, lyrics, what comes next, and then the rest (orderSide). Spotify keeps the lyrics in one box with the
+   artist, credits and tours; the box steps aside, so that something can come between them. */
+html[data-room] [data-rooms-order] > [data-rooms-loose]{ display:contents; }
+html[data-room] [data-rooms-loose] > *{ order:3; }
+html[data-room] [data-rooms-loose] > [data-rooms-at="1"]{ order:1; }
+html[data-room] [data-rooms-order] > *{ order:3; }
+html[data-room] [data-rooms-order] > [data-rooms-at="1"]{ order:1; }
+html[data-room] [data-rooms-order] > [data-rooms-at="2"]{ order:2; }
 html[data-room] .main-nowPlayingView-coverArtContainer :is(img, div){ border-radius:20px; }
 
 /* Page headers fade into --background-base, which is see-through here, so fade the
    element itself. Home's header is grey by default; give it the album's colour. */
 html[data-room] :is(.main-home-homeHeader, [data-testid="home-page"] > div:first-child:not(.contentSpacing):empty){
-  background:linear-gradient(color-mix(in srgb, var(--lux-mid) 55%, transparent), transparent) !important; }
+  background:linear-gradient(color-mix(in srgb, var(--lux-mid) calc(var(--veil, 34%) + 21%), transparent), transparent) !important; }
 html[data-room] .main-home-filterChipsSection{ --background-base:var(--lux-ground) !important; }
 
 /* The glow behind the Now Playing sidebar is part of our canvas. Spicy Lyrics
    paints its own there, in the cover's raw colours; ours shows instead. */
-html[data-room][data-rooms-side] [data-rooms-area="right-sidebar"]{ background:linear-gradient(color-mix(in srgb, var(--lux-cream) 9%, transparent), transparent 60%), color-mix(in srgb, var(--lux-ground) 40%, transparent) !important; }
+html[data-room][data-rooms-side] [data-rooms-area="right-sidebar"]{ background:linear-gradient(color-mix(in srgb, var(--lux-cream) 9%, transparent), transparent 60%), color-mix(in srgb, var(--lux-ground) calc(var(--veil, 34%) + 6%), transparent) !important; }
 html[data-room][data-rooms-side] aside.spicy-dynamic-bg-in-this{ background:transparent !important; }
 html[data-room][data-rooms-side] aside.spicy-dynamic-bg-in-this > .spicy-dynamic-bg{ visibility:hidden !important; }
 
@@ -267,9 +339,22 @@ html[data-room] :is(.main-globalNav-navLink, [data-rooms-area] [role="checkbox"]
   color:var(--lux-cream); border:1px solid color-mix(in srgb, var(--lux-metal) 34%, transparent);
   background:linear-gradient(180deg, color-mix(in srgb, var(--lux-cream) 9%, transparent), transparent 52%), linear-gradient(160deg, color-mix(in srgb, var(--lux-deep) 88%, black), color-mix(in srgb, var(--lux-ground) 92%, black));
   box-shadow:inset 0 1px 0 color-mix(in srgb, var(--lux-metal-high) 30%, transparent), 0 2px 8px rgba(0,0,0,.4); }
-/* The top buttons are the same glass as the search field beside them. */
-html[data-room] .main-globalNav-navLink{ border-radius:17px !important; border-color:transparent !important; background:color-mix(in srgb, var(--lux-cream) 13%, transparent) !important; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--lux-cream) 26%, transparent) !important; }
-html[data-room] .main-globalNav-navLink:hover{ background:color-mix(in srgb, var(--lux-cream) 18%, transparent) !important; }
+/* Every button of the top bar is a piece of glass, like the search field between them. */
+html[data-room]{ --rooms-pane:linear-gradient(150deg, color-mix(in srgb, var(--lux-cream) 24%, transparent), color-mix(in srgb, var(--lux-cream) 9%, transparent) 55%), color-mix(in srgb, var(--lux-ground) 46%, transparent);
+  --rooms-rim:inset 0 1px 0 color-mix(in srgb, var(--lux-cream) 42%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--lux-cream) 17%, transparent), 0 8px 20px -12px rgba(0,0,0,.75); }
+html[data-room] [data-rooms-area="global-nav"] :is(button, a[role="button"]):not([role="listbox"] *, .main-topBar-searchBar *, .main-globalNav-searchInputContainer *, form *){
+  color:var(--lux-cream) !important; border-color:transparent !important; background:var(--rooms-pane) !important; box-shadow:var(--rooms-rim) !important; opacity:1; transition:filter .2s; }
+html[data-room] [data-rooms-area="global-nav"] :is(button, a[role="button"]):not([role="listbox"] *, .main-topBar-searchBar *, .main-globalNav-searchInputContainer *, form *):hover{ filter:brightness(1.25); }
+/* Those with only an icon are all the same size. */
+html[data-room] [data-rooms-area="global-nav"] :is(button, a[role="button"]):has(> svg:only-child):not([role="listbox"] *, .main-topBar-searchBar *, .main-globalNav-searchInputContainer *, form *, .main-globalNav-navLink){
+  display:inline-flex; align-items:center; justify-content:center; width:40px; height:40px; min-width:40px; min-height:40px; margin:0 3px; padding:0; border-radius:14px; }
+html[data-room] .main-globalNav-navLink{ border-radius:17px !important; }
+html[data-room] [data-rooms-area="global-nav"] button:disabled{ filter:opacity(.55); }
+/* Spotify lays a half-black sheet under the window's own three buttons. Lighter by as much, that corner looks like the rest. */
+#rooms-corner{ display:none; position:fixed; top:0; right:0; z-index:9000; width:var(--rooms-corner, 0px); height:63px; pointer-events:none; -webkit-backdrop-filter:brightness(2.12); backdrop-filter:brightness(2.12); }
+html[data-room]:not([data-rooms-player]) #rooms-corner{ display:flex; align-items:center; justify-content:space-around; }
+/* Windows draws the three signs on top; a pane of glass lies under each. It passes through that half-black sheet, so it is twice as bright. */
+#rooms-corner i{ width:27.5%; aspect-ratio:1; border-radius:32%; background:linear-gradient(150deg, color-mix(in srgb, var(--lux-cream) 46%, transparent), color-mix(in srgb, var(--lux-cream) 20%, transparent) 60%); box-shadow:inset 0 1px 0 color-mix(in srgb, var(--lux-cream) 80%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--lux-cream) 36%, transparent); }
 /* Options wear the same glass as the buttons on the album. */
 html[data-room] .rooms-row button[aria-pressed="false"]{ color:var(--lux-cream); border:1px solid transparent;
   background:linear-gradient(150deg, color-mix(in srgb, var(--lux-cream) 20%, transparent), color-mix(in srgb, var(--lux-metal) 10%, transparent) 60%), color-mix(in srgb, var(--lux-ground) 58%, transparent);
@@ -317,7 +402,11 @@ html .rooms-settings.rooms-settings h3{ margin:20px 0 8px 4px; font-size:13px !i
 .rooms-item p{ margin:3px 0 0; font-size:12.5px; line-height:1.4; color:var(--spice-subtext); }
 .rooms-item:not(.wide) > :last-child{ flex:none; }
 .rooms-swatches{ display:flex; }
-.rooms-swatches i{ width:34px; height:34px; margin-left:-7px; border-radius:50%; box-shadow:0 0 0 2px rgba(var(--spice-rgb-text), .5), 0 4px 10px rgba(0,0,0,.4); }
+.rooms-row.ways{ display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); align-items:stretch; }
+.rooms-row.ways button{ display:flex; flex-direction:column; align-items:flex-start; gap:8px; padding:14px; text-align:left; line-height:1.4; }
+.rooms-row.ways button > span:last-child{ font-size:12px; font-weight:400; opacity:.86; }
+.rooms-swatches{ padding-left:7px; }
+.rooms-swatches i{ width:26px; height:26px; margin-left:-7px; border-radius:50%; box-shadow:0 0 0 2px rgba(var(--spice-rgb-text), .5), 0 4px 10px rgba(0,0,0,.4); }
 .rooms-switch{ width:44px; height:26px; padding:3px; border:0; border-radius:13px; cursor:pointer; background:rgba(0,0,0,.4); box-shadow:inset 0 0 0 1px rgba(var(--spice-rgb-text), .22); transition:background .2s; }
 .rooms-switch::before{ content:''; display:block; width:20px; height:20px; border-radius:50%; background:var(--spice-text); opacity:.7; transition:transform .2s; }
 .rooms-switch[aria-pressed="true"]{ background:var(--spice-button); }
@@ -331,6 +420,11 @@ html .rooms-settings.rooms-settings h3{ margin:20px 0 8px 4px; font-size:13px !i
 .rooms-row button[aria-pressed="true"]{ background:var(--spice-button); border-color:transparent; color:#140d03; }
 .rooms-tabs{ display:flex; flex-direction:column; gap:3px; padding:20px 12px; background:rgba(0,0,0,.2); border-right:1px solid rgba(var(--spice-rgb-text), .1); }
 .rooms-tabs small{ padding-left:12px; font-size:12px; font-weight:600; color:var(--spice-subtext); }
+.rooms-logo svg{ display:block; height:38px; }
+.rooms-tabs .rooms-logo{ padding:2px 0 6px 11px; }
+.rooms-tabs .rooms-logo + h2{ font-size:15px !important; opacity:.75; }
+#rooms-tour .rooms-logo{ display:grid; place-items:center; margin:16px 0 14px; }
+#rooms-tour .rooms-logo svg{ height:104px; }
 .rooms-tabs h2{ margin:2px 0 14px 12px !important; }
 .rooms-tabs button{ display:flex; align-items:center; gap:12px; padding:10px 12px; border:0; border-radius:10px; background:none; color:var(--spice-subtext); font:inherit; font-size:14px; font-weight:500; cursor:pointer; }
 .rooms-tabs button:hover{ color:var(--spice-text); }
@@ -346,9 +440,11 @@ html .rooms-settings.rooms-settings h3{ margin:20px 0 8px 4px; font-size:13px !i
 #rooms-popup.trying{ background:color-mix(in srgb, var(--spice-main) 45%, transparent); box-shadow:inset 0 0 0 1px rgba(var(--spice-rgb-text), .16); }
 /* "See the app": the window is gone for five seconds, or until the mouse leaves. */
 #rooms-popup:has(.rooms-peek:hover){ animation:rooms-peek 5s; }
-/* The walkthrough of a new install: a card over the player bar, and a pulse on the button it speaks of. */
-#rooms-tour{ position:fixed; left:0; right:0; bottom:112px; margin:auto; z-index:10001; width:min(440px, calc(100vw - 32px)); box-sizing:border-box; padding:20px 22px 16px; border-radius:20px; color:var(--spice-text); font-family:var(--encore-body-font-stack, sans-serif); -webkit-app-region:no-drag;
+/* The walkthrough of a new install: a card beside the thing it speaks of, which pulses. */
+#rooms-tour{ position:fixed; z-index:10002; width:min(440px, calc(100vw - 32px)); box-sizing:border-box; padding:20px 22px 16px; border-radius:20px; color:var(--spice-text); font-family:var(--encore-body-font-stack, sans-serif); -webkit-app-region:no-drag;
   animation:rooms-pop .28s cubic-bezier(.2, 1.2, .4, 1); background:linear-gradient(180deg, color-mix(in srgb, var(--spice-text) 8%, transparent), transparent 46%), var(--spice-main); box-shadow:0 20px 60px rgba(0,0,0,.6), inset 0 0 0 1px rgba(var(--spice-rgb-text), .16); }
+#rooms-tour .done{ height:3px; margin:8px 0 12px; border-radius:2px; background:rgba(var(--spice-rgb-text), .14); }
+#rooms-tour .done i{ display:block; height:100%; border-radius:2px; background:var(--spice-button); }
 #rooms-tour small{ font-size:12px; color:var(--spice-subtext); }
 html #rooms-tour#rooms-tour h2{ margin:4px 0 8px; font:700 20px var(--encore-body-font-stack, sans-serif) !important; }
 #rooms-tour ul{ margin:0; padding:0 0 0 18px; list-style:disc; font-size:13.5px; line-height:1.5; }
@@ -361,7 +457,7 @@ html #rooms-tour#rooms-tour h2{ margin:4px 0 8px; font:700 20px var(--encore-bod
 .rooms-icon{ display:inline-flex; align-items:center; justify-content:center; width:32px; height:32px; flex:none;
   padding:0; border:0; border-radius:50%; cursor:pointer; background:none; color:var(--spice-subtext); }
 .rooms-icon:hover{ color:var(--spice-text); }
-#rooms-buttons .rooms-open[aria-pressed="true"]{ outline:1.5px solid var(--spice-button-active); outline-offset:1px; }
+#rooms-buttons [aria-pressed="true"]{ outline:1.5px solid var(--spice-button-active); outline-offset:1px; }
 .rooms-open{ display:inline-flex; align-items:center; gap:6px; height:28px; margin:0 8px 0 4px; padding:0 12px; flex:none;
   border:0; border-radius:14px; cursor:pointer; font:700 12px var(--encore-body-font-stack, sans-serif);
   color:#140d03; background:var(--spice-button); }
@@ -400,11 +496,11 @@ html[data-rooms-idle] #rooms-player:not(:has(.over :focus-visible)) .over{ opaci
 #rooms-player .over [aria-pressed="true"]::after{ content:''; position:absolute; bottom:5px; width:4px; height:4px; border-radius:50%; background:currentColor; }
 #rooms-player .over [data-one]::after{ content:'1'; width:auto; height:auto; bottom:1px; background:none; font:700 11px/1 sans-serif; }
 /* Bars: thick, filled up to --v. */
-#rooms-player input[type=range]{ -webkit-appearance:none; appearance:none; flex:1; min-width:0; height:14px; margin:0; border-radius:7px;
+:is(#rooms-player, #rooms-mini) input[type=range]{ -webkit-appearance:none; appearance:none; flex:1; min-width:0; height:14px; margin:0; border-radius:7px;
   background:linear-gradient(90deg, var(--lux-cream) var(--v, 0%), color-mix(in srgb, var(--lux-cream) 18%, transparent) var(--v, 0%)); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--lux-cream) 22%, transparent); }
 #rooms-player .loud input[type=range]{ writing-mode:vertical-lr; direction:rtl; width:14px; height:auto; min-height:0; background-image:linear-gradient(0deg, var(--lux-cream) var(--v, 0%), color-mix(in srgb, var(--lux-cream) 18%, transparent) var(--v, 0%)); }
-#rooms-player input[type=range]::-webkit-slider-thumb{ -webkit-appearance:none; width:14px; height:14px; border-radius:50%; background:transparent; }
-#rooms-player input[type=range]:focus-visible{ outline:2px solid var(--lux-metal-high); outline-offset:3px; }
+:is(#rooms-player, #rooms-mini) input[type=range]::-webkit-slider-thumb{ -webkit-appearance:none; width:14px; height:14px; border-radius:50%; background:transparent; }
+:is(#rooms-player, #rooms-mini) input[type=range]:focus-visible{ outline:2px solid var(--lux-metal-high); outline-offset:3px; }
 #rooms-player .times{ display:flex; align-items:center; gap:14px; margin:20px 0 14px; font-size:clamp(14px, 1.050vw, 22px); color:var(--lux-muted); font-variant-numeric:tabular-nums; }
 #rooms-player h1{ margin:0 0 4px; font-family:'Rooms Scripts', var(--encore-title-font-stack, sans-serif); font-weight:700; letter-spacing:.005em;
   font-size:calc(var(--rooms-name, 1) * clamp(26px, 2.5vw, 54px)); line-height:1.2; overflow-wrap:break-word; text-wrap:balance; }
@@ -422,30 +518,30 @@ html[data-rooms-idle] #rooms-player:not(:has(.over :focus-visible)) .over{ opaci
 #rooms-player .words{ height:100vh; margin:-5vh -3vw; overflow-y:auto; scrollbar-width:none; padding:42vh 3vw 50vh; box-sizing:border-box;
   -webkit-mask:linear-gradient(transparent 2%, #000 20%, #000 80%, transparent 98%); }
 #rooms-player .words.plain{ padding-top:16vh; }
-:is(#rooms-player, #rooms-npv) .words::-webkit-scrollbar{ display:none; }
-:is(#rooms-player, #rooms-npv) .words p{ margin:0 0 .95em; word-spacing:.07em; font-family:'Rooms Scripts', var(--encore-title-font-stack, sans-serif); font-weight:700;
+:is(#rooms-player, #rooms-npv, #rooms-mini) .words::-webkit-scrollbar{ display:none; }
+:is(#rooms-player, #rooms-npv, #rooms-mini) .words p{ margin:0 0 .95em; word-spacing:.07em; font-family:'Rooms Scripts', var(--encore-title-font-stack, sans-serif); font-weight:700;
   font-size:calc(var(--rooms-lyric, 1) * clamp(28px, min(3.3vw, 6vh), 96px)); line-height:1.3; opacity:.32; transition:opacity .25s ease; }
-:is(#rooms-player, #rooms-npv) .words p{ -webkit-text-stroke:.024em; }
+:is(#rooms-player, #rooms-npv, #rooms-mini) .words p{ -webkit-text-stroke:.024em; }
 /* Lyrics in their own script: a little smaller and lighter, so they match the Latin ones. */
-:is(#rooms-player, #rooms-npv) .words.native{ --rooms-lyric:.86; }
-:is(#rooms-player, #rooms-npv) .words.native p{ font-weight:600; line-height:1.45; -webkit-text-stroke:0; }
-:is(#rooms-player, #rooms-npv) .words p{ text-align:left; }
-:is(#rooms-player, #rooms-npv) .words p:dir(rtl){ --way:270deg; }      /* Urdu reads, and lights up, from the right */
+:is(#rooms-player, #rooms-npv, #rooms-mini) .words.native{ --rooms-lyric:.86; }
+:is(#rooms-player, #rooms-npv, #rooms-mini) .words.native p{ font-weight:600; line-height:1.45; -webkit-text-stroke:0; }
+:is(#rooms-player, #rooms-npv, #rooms-mini) .words p{ text-align:left; }
+:is(#rooms-player, #rooms-npv, #rooms-mini) .words p:dir(rtl){ --way:270deg; }      /* Urdu reads, and lights up, from the right */
 #rooms-player .script{ width:auto; min-width:34px; padding:0 9px; font:700 13px/1 'Rooms Scripts', var(--encore-body-font-stack, sans-serif); }
 #rooms-player .script[hidden]{ display:none; }
 #rooms-player.page .script{ position:absolute; right:20px; top:18px; z-index:2; height:34px; border-radius:17px; background:rgba(0,0,0,.28); }
 /* Handwriting: thin strokes, no artificial bold. */
-html[data-rooms-hand] :is(#rooms-player :is(.words p, h1), #rooms-npv .words p){ font-weight:400; }
-html[data-rooms-hand] :is(#rooms-player, #rooms-npv) .words p{ -webkit-text-stroke:.008em; }
-:is(#rooms-player, #rooms-npv) .words p[data-at]{ cursor:pointer; }
-:is(#rooms-player, #rooms-npv) .words p[data-at]:hover{ opacity:.6; }
-:is(#rooms-player, #rooms-npv) .words p.on, :is(#rooms-player, #rooms-npv) .words.plain p{ opacity:1; }
+html[data-rooms-hand] :is(#rooms-player :is(.words p, h1), :is(#rooms-npv, #rooms-mini) .words p){ font-weight:400; }
+html[data-rooms-hand] :is(#rooms-player, #rooms-npv, #rooms-mini) .words p{ -webkit-text-stroke:.008em; }
+:is(#rooms-player, #rooms-npv, #rooms-mini) .words p[data-at]{ cursor:pointer; }
+:is(#rooms-player, #rooms-npv, #rooms-mini) .words p[data-at]:hover{ opacity:.6; }
+:is(#rooms-player, #rooms-npv, #rooms-mini) .words p.on, :is(#rooms-player, #rooms-npv, #rooms-mini) .words.plain p{ opacity:1; }
 /* --p runs from 0 to 1 as a word is sung: light passes through the letters with
    a bright metal edge. The glow is painted by sparkle(): a CSS filter stalls the app. The padding keeps tails and
    swashes inside the painted area; the margin takes it back out of the layout. */
-:is(#rooms-player, #rooms-npv) .words span{ display:inline-block; font-family:inherit; padding:.4em .3em; margin:-.4em -.3em; transition:transform .45s cubic-bezier(.3, 1.3, .5, 1); }
-:is(#rooms-player, #rooms-npv) .words p.on span.now{ transform:scale(1.07); transition-duration:.22s; }
-:is(#rooms-player, #rooms-npv) .words p.on span{ color:transparent; -webkit-background-clip:text; background-clip:text; --at:calc(var(--p, 0) * 150%);
+:is(#rooms-player, #rooms-npv, #rooms-mini) .words span{ display:inline-block; font-family:inherit; padding:.4em .3em; margin:-.4em -.3em; transition:transform .45s cubic-bezier(.3, 1.3, .5, 1); }
+:is(#rooms-player, #rooms-npv, #rooms-mini) .words p.on span.now{ transform:scale(1.07); transition-duration:.22s; }
+:is(#rooms-player, #rooms-npv, #rooms-mini) .words p.on span{ color:transparent; -webkit-background-clip:text; background-clip:text; --at:calc(var(--p, 0) * 150%);
   background-image:linear-gradient(var(--way, 90deg), var(--lux-cream) calc(var(--at) - 50%), var(--lux-metal-high) calc(var(--at) - 22%), color-mix(in srgb, var(--lux-cream) 36%, transparent) var(--at)); }
 #rooms-player .sparks{ position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:1; }
 #rooms-player .words.plain p{ font-size:clamp(22px, 2.3vw, 42px); }
@@ -456,23 +552,36 @@ html[data-rooms-cover="right"] #rooms-player .next{ grid-column:1; }
 #rooms-player.no-lyrics:not(.page) .words{ display:none; }
 /* The same lyrics in the Now Playing sidebar, in the card where Spotify keeps its own. */
 html[data-room] [data-rooms-card]{ background-color:color-mix(in srgb, var(--lux-cream) 7%, transparent) !important; }
-[data-rooms-card="on"]{ max-height:440px !important; }
-[data-rooms-card="on"] > [data-rooms-theirs], #rooms-npv.no-lyrics{ display:none !important; }
+[data-rooms-card="on"]{ max-height:none !important; }
+/* Spotify's heading, lines and "Show more" give way to ours. */
+[data-rooms-card="on"] > :not(#rooms-npv), #rooms-npv.no-lyrics{ display:none !important; }
 /* Spicy Lyrics has a card of its own there: ours lies in it, in the chosen font. Without ours, its lyrics get the font. */
 html[data-rooms-font] #SpicyLyricsNPVCard .CardBody *{ font-family:'Rooms Scripts', var(--encore-title-font-stack) !important; }
 #SpicyLyricsNPVCard .CardBody[data-rooms-card]{ background:none !important; max-height:none !important; }
 #SpicyLyricsNPVCard .CardBody[data-rooms-card="on"] > :not(#rooms-npv){ visibility:hidden !important; opacity:0 !important; }
 #SpicyLyricsNPVCard:has(> [data-rooms-card="on"]) .CardControls > :not(#NPVCardExpand, #NPVCardMaximize, #NPVCardToggle){ display:none; }
-#rooms-npv{ position:relative; flex:none; height:340px; margin:0 -16px -16px; color:var(--lux-cream); font-synthesis:weight; }
-#rooms-npv .words{ height:100%; overflow-y:auto; scrollbar-width:none; padding:100px 22px 190px; box-sizing:border-box; -webkit-mask:linear-gradient(transparent, #000 18%, #000 78%, transparent); }
+#rooms-npv{ position:relative; flex:none; margin:-16px; color:var(--lux-cream); font-synthesis:weight; }
+#rooms-npv .words{ height:330px; overflow-y:auto; scrollbar-width:none; padding:90px 22px 190px; box-sizing:border-box; -webkit-mask:linear-gradient(transparent, #000 14%, #000 80%, transparent); }
 #rooms-npv .words.plain{ padding-top:30px; }
-#SpicyLyricsNPVCard #rooms-npv{ position:absolute; inset:0; z-index:1; height:auto; margin:0; }
-#SpicyLyricsNPVCard #rooms-npv .words{ padding:70px 18px 200px; }
+#SpicyLyricsNPVCard #rooms-npv{ position:absolute; inset:0; z-index:1; margin:0; display:flex; flex-direction:column; }
+#SpicyLyricsNPVCard #rooms-npv .words{ height:auto; flex:1; min-height:0; padding:40px 18px 200px; }
 #rooms-npv .words p{ font-size:calc(var(--rooms-lyric, 1) * 25px); margin-bottom:.7em; }
 #rooms-npv .sparks{ position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
-#rooms-npv .script{ position:absolute; right:14px; bottom:12px; z-index:2; width:auto; min-width:32px; height:28px; padding:0 9px; border-radius:14px; background:rgba(0,0,0,.34); color:var(--lux-cream); font:700 12px/1 'Rooms Scripts', var(--encore-body-font-stack, sans-serif); opacity:0; transition:opacity .2s; }
-#rooms-npv:hover .script, #rooms-npv .script:focus-visible{ opacity:1; }
-#rooms-npv .script[hidden]{ display:none; }
+/* Its heading: the word, and beside it a glass button for each thing it can do. */
+#rooms-npv .where{ position:relative; z-index:2; display:flex; align-items:center; gap:8px; padding:14px 14px 6px 18px; }
+#rooms-npv .where > span{ flex:1; min-width:0; font-size:15px; font-weight:700; }
+#SpicyLyricsNPVCard #rooms-npv .where > span{ visibility:hidden; }
+#rooms-npv .where button{ width:34px; height:34px; border-radius:12px; color:var(--lux-cream); background:var(--rooms-pane); box-shadow:var(--rooms-rim); transition:filter .2s; }
+#rooms-npv .where button:hover{ filter:brightness(1.3); }
+#rooms-npv .script{ width:auto; min-width:34px; padding:0 9px; font:700 12px/1 'Rooms Scripts', var(--encore-body-font-stack, sans-serif); }
+:is(#rooms-npv, #rooms-mini) .script[hidden]{ display:none; }
+#rooms-npv .fold svg{ transition:transform .25s; }
+#rooms-npv.folded .fold svg{ transform:rotate(180deg); }
+/* Folded, or open in the centre: only the heading stays, and nothing moves twice. */
+#rooms-npv.folded :is(.words, .sparks, .script), html[data-rooms-page] #rooms-npv :is(.words, .sparks, .script, .fold){ display:none; }
+#rooms-npv.folded .where, html[data-rooms-page] #rooms-npv .where{ padding-bottom:14px; }
+#SpicyLyricsNPVCard .CardBody[data-rooms-card="on"]:has(> .folded), html[data-rooms-page] #SpicyLyricsNPVCard .CardBody[data-rooms-card="on"]{ height:62px !important; min-height:0 !important; flex:none !important; }
+html[data-rooms-page] #rooms-npv .centre{ color:var(--lux-metal-high); }
 /* The same lyrics in place of the page, between Spotify's panels (place() sets the box). */
 html[data-rooms-page] [data-rooms-area="main-view"] > *{ visibility:hidden !important; }
 #rooms-player.page{ inset:auto; z-index:50; padding:0; border-radius:26px; overflow:hidden; grid-template-columns:minmax(0, 1fr) !important; justify-items:stretch; text-align:left; }
@@ -482,6 +591,86 @@ html[data-rooms-page] [data-rooms-area="main-view"] > *{ visibility:hidden !impo
 #rooms-player.page .words p{ font-size:calc(var(--rooms-lyric, 1) * clamp(24px, min(var(--w) * .056, var(--h) * .085), 80px)); }
 #rooms-player.page .words.plain{ padding-top:calc(var(--h) * .16); }
 #rooms-player.page .words.plain p{ font-size:clamp(20px, calc(var(--w) * .034), 40px); }
+/* ---- the pop-out: a small window of its own that stays on top ---- */
+html[data-rooms-mini], html[data-rooms-mini] body{ height:100%; margin:0; overflow:hidden; background:var(--lux-ground) !important; }
+/* The album with the song's name under it, and the lyrics beside it, or under it in a tall window. The text keeps its size:
+   a larger window shows more of it. --s: the side of the album's part, --t: the album, --a and --b: the edges of the lyrics. */
+#rooms-mini{ --s:min(100vh, 44vw, 380px); --t:min(var(--s) * .76, var(--s) - 58px); --a:calc(var(--s) * .95); --b:16px; position:fixed; inset:0; cursor:grab; color:var(--lux-cream); font-family:var(--encore-body-font-stack, 'Segoe UI', sans-serif); font-synthesis:weight; user-select:none; touch-action:none; }
+html[data-rooms-cover="right"] #rooms-mini{ --a:16px; --b:calc(var(--s) * .95); }
+#rooms-mini.dragged{ cursor:grabbing; }
+#rooms-mini[data-native]{ -webkit-app-region:drag; }              /* only where the page may not move its window itself */
+#rooms-mini[data-native] :is(.art, .next, .words.plain){ -webkit-app-region:no-drag; }
+#rooms-mini .glass{ position:fixed; inset:0; width:100%; height:100%; z-index:-1; transform:scaleY(-1); }
+#rooms-mini .art{ position:absolute; z-index:2; left:calc(var(--s) * .46 - var(--t) / 2); top:calc(50vh - var(--t) / 2 - 21px); width:var(--t); height:var(--t); transition:left .25s, right .25s, top .25s, width .25s, height .25s; }
+#rooms-mini .cover{ display:block; width:100%; height:100%; object-fit:cover; border-radius:12px; background:var(--lux-deep); box-shadow:0 8px 24px -4px rgba(0,0,0,.6); }
+#rooms-mini .name{ position:absolute; left:calc(var(--s) * .06); width:calc(var(--s) * .8); top:calc(50vh + var(--t) / 2 - 14px); text-align:center; transition:opacity .2s; }
+html[data-rooms-cover="right"] #rooms-mini .art{ left:auto; right:calc(var(--s) * .46 - var(--t) / 2); }
+html[data-rooms-cover="right"] #rooms-mini .name{ left:auto; right:calc(var(--s) * .06); }
+#rooms-mini .name :is(h1, p){ margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#rooms-mini .name h1{ font:700 14px/1.3 var(--encore-title-font-stack, sans-serif); }
+#rooms-mini .name p{ font-size:12px; line-height:1.35; opacity:.75; }
+#rooms-mini :is(.words, .next){ position:absolute; left:var(--a); right:var(--b); top:0; bottom:0; box-sizing:border-box; }
+#rooms-mini .words{ overflow:hidden; -webkit-mask:linear-gradient(transparent, #000 7%, #000 93%, transparent); }
+/* As many lines as there is room for around the sung one (arrange). */
+#rooms-mini .words p{ font-size:calc(var(--rooms-lyric, 1) * 21px); line-height:1.25; margin:0; text-wrap:balance; cursor:inherit; }
+#rooms-mini .words:not(.plain) p{ position:absolute; left:.3em; right:.3em; top:50%; opacity:0; pointer-events:none; transition:transform .45s cubic-bezier(.3, .9, .3, 1), opacity .35s; }
+#rooms-mini .words:not(.plain) p.near{ opacity:max(.16, .56 - .13 * var(--far, 1)); pointer-events:auto; }
+#rooms-mini .words:not(.plain) p.on{ opacity:1; }
+#rooms-mini .words.plain{ overflow-y:auto; scrollbar-width:none; padding:24px .3em; }
+#rooms-mini .words.plain p{ margin-bottom:.5em; }
+#rooms-mini .sparks{ position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+#rooms-mini .next{ display:none; overflow-y:auto; scrollbar-width:none; padding-block:12px; cursor:default; }
+#rooms-mini.queue .next{ display:block; }
+#rooms-mini:is(.queue, .no-lyrics) .words{ display:none; }
+#rooms-mini .next h2{ display:none; }
+#rooms-mini .next button{ display:flex; align-items:center; gap:10px; width:100%; padding:5px 6px; border:0; border-radius:10px; background:none; color:inherit; font:inherit; font-size:14px; text-align:left; cursor:pointer; }
+#rooms-mini .next button:hover{ background:color-mix(in srgb, var(--lux-cream) 12%, transparent); }
+#rooms-mini .next img{ width:36px; height:36px; border-radius:7px; object-fit:cover; background:var(--lux-deep); }
+#rooms-mini .next small{ display:block; font-size:12px; opacity:.7; }
+/* A tall window: the name beside the album, the lyrics under both. */
+@media (max-aspect-ratio:1/1){
+  html #rooms-mini{ --s:min(52vw, 46vh, 300px); --t:calc(var(--s) * .76); --a:12px; --b:12px; }
+  html #rooms-mini .art{ left:calc(var(--s) * .46 - var(--t) / 2); right:auto; top:calc(var(--s) * .46 - var(--t) / 2); }
+  html #rooms-mini .name{ left:calc(var(--s) * .92); right:12px; width:auto; top:calc(var(--s) * .46); translate:0 -50%; text-align:left; }
+  #rooms-mini .name h1{ white-space:normal; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; }
+  #rooms-mini :is(.words, .next){ top:calc(var(--s) * .92); }
+}
+/* Without lyrics only the album and the name are left, and the window takes their shape (shape). */
+@media (max-aspect-ratio:1/1){
+  html #rooms-mini.no-lyrics:not(.queue){ --t:min(100vw - 24px, 100vh - 68px); }
+  html #rooms-mini.no-lyrics:not(.queue) .art{ left:calc(50vw - var(--t) / 2); top:calc(50vh - var(--t) / 2 - 22px); }
+  html #rooms-mini.no-lyrics:not(.queue) .name{ left:12px; right:12px; top:calc(50vh + var(--t) / 2 - 13px); translate:none; text-align:center; }
+  #rooms-mini.no-lyrics:not(.queue) .name h1{ display:block; white-space:nowrap; }
+}
+@media (min-aspect-ratio:1/1){
+  #rooms-mini.no-lyrics:not(.queue){ --t:calc(var(--s) * .84); }
+  #rooms-mini.no-lyrics:not(.queue) .art{ top:calc(50vh - var(--t) / 2); }
+  html #rooms-mini.no-lyrics:not(.queue) .name{ left:var(--a); right:var(--b); width:auto; top:50%; translate:0 -50%; text-align:left; }
+}
+@media (max-height:115px){ html #rooms-mini:not(.no-lyrics){ --t:calc(var(--s) * .84); } html #rooms-mini:not(.no-lyrics) .art{ top:calc(50vh - var(--t) / 2); } html #rooms-mini:not(.no-lyrics) .name{ display:none; } }
+/* With the mouse in the window the album grows over the name and carries every button. */
+#rooms-mini:is(:hover, .dragged, :has(:focus-visible)):is(.queue, :not(.no-lyrics)){ --t:calc(var(--s) * .86); }
+@media (min-aspect-ratio:1/1){
+  html #rooms-mini:is(:hover, .dragged, :has(:focus-visible)):is(.queue, :not(.no-lyrics)) .art{ top:calc(50vh - var(--t) / 2); }
+  #rooms-mini:is(:hover, .dragged, :has(:focus-visible)):is(.queue, :not(.no-lyrics)) .name{ opacity:0; }
+}
+#rooms-mini .over{ position:absolute; inset:0; display:flex; flex-direction:column; justify-content:space-between; box-sizing:border-box; padding:4%; border-radius:12px; opacity:0; pointer-events:none; transition:opacity .22s; background:color-mix(in srgb, var(--lux-ground) 58%, transparent); }
+#rooms-mini:is(:hover, .dragged, :has(:focus-visible)) .over{ opacity:1; pointer-events:auto; }
+#rooms-mini .over > div{ display:flex; align-items:center; justify-content:space-between; }
+#rooms-mini .over .controls{ justify-content:space-evenly; }
+#rooms-mini .rooms-icon{ --i:clamp(16px, var(--t) * .17, 38px); flex:none; width:var(--i); height:var(--i); color:var(--lux-cream); }
+#rooms-mini .rooms-icon svg{ width:52%; height:52%; }
+#rooms-mini .controls .rooms-icon{ --i:clamp(20px, var(--t) * .2, 46px); }
+#rooms-mini .controls .play{ --i:clamp(24px, var(--t) * .28, 62px); background:color-mix(in srgb, var(--lux-cream) 24%, transparent); }
+#rooms-mini .rooms-icon:hover{ background:color-mix(in srgb, var(--lux-cream) 22%, transparent); }
+#rooms-mini .rooms-icon:focus-visible{ outline:2px solid var(--lux-cream); outline-offset:1px; }
+#rooms-mini .loud{ display:flex; }
+#rooms-mini .loud input{ display:none; }                         /* the wheel over the album turns the volume */
+#rooms-mini .script{ font:700 calc(var(--t) * .075)/1 'Rooms Scripts', 'Segoe UI', sans-serif; }
+#rooms-mini [aria-pressed="false"]{ opacity:.7; }
+#rooms-mini [aria-pressed="true"]{ color:var(--lux-metal-high); position:relative; }
+#rooms-mini [aria-pressed="true"]::after{ content:''; position:absolute; bottom:4%; width:3px; height:3px; border-radius:50%; background:currentColor; }
+#rooms-mini [data-one]::after{ content:'1'; width:auto; height:auto; bottom:0; background:none; font:700 9px/1 sans-serif; }
 @media (max-width:860px){ #rooms-player{ grid-template-columns:minmax(0, 1fr); overflow:auto; } }
 
 @media (prefers-reduced-motion: reduce){ #rooms-player .words :is(p, span){ transition:none !important; } }
@@ -511,7 +700,7 @@ html[data-rooms-page] [data-rooms-area="main-view"] > *{ visibility:hidden !impo
     ];
   }
 
-  function oklabToRgb(lab) {
+  function oklabToLinear(lab) {
     const l_ = lab[0] + 0.3963377774 * lab[1] + 0.2158037573 * lab[2];
     const m_ = lab[0] - 0.1055613458 * lab[1] - 0.0638541728 * lab[2];
     const s_ = lab[0] - 0.0894841775 * lab[1] - 1.2914855480 * lab[2];
@@ -520,8 +709,9 @@ html[data-rooms-page] [data-rooms-area="main-view"] > *{ visibility:hidden !impo
       4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
       -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
       -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
-    ].map(v => Math.max(0, Math.min(255, Math.round(toSrgb(v) * 255))));
+    ];
   }
+  const oklabToRgb = lab => oklabToLinear(lab).map(v => Math.max(0, Math.min(255, Math.round(toSrgb(v) * 255))));
 
   function toLch(rgb) {
     const [L, a, b] = rgbToOklab(rgb);
@@ -529,8 +719,10 @@ html[data-rooms-page] [data-rooms-area="main-view"] > *{ visibility:hidden !impo
   }
 
   function fromLch(L, C, h) {
-    const rad = h * Math.PI / 180;
-    return oklabToRgb([L, C * Math.cos(rad), C * Math.sin(rad)]);
+    const rad = h * Math.PI / 180, at = () => [L, C * Math.cos(rad), C * Math.sin(rad)];
+    // A dark colour can only be so strong. Cutting off the excess changes the hue (dark orange became red), so make it paler instead.
+    while (C > 0.004 && oklabToLinear(at()).some(v => v < -0.002 || v > 1.002)) C *= 0.95;
+    return oklabToRgb(at());
   }
 
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -547,12 +739,15 @@ html[data-rooms-page] [data-rooms-area="main-view"] > *{ visibility:hidden !impo
        white becomes a light grey, and the hue is never touched. */
     function tone(rgb) {
       const [L, C, h] = toLch(rgb), t = choice('tone'), light = MODE === 'lighttones' ? 1.14 : MODE === 'darktones' ? 0.8 : 1;
-      return fromLch((0.11 + L * 0.47) * { dark: 0.72, premium: 1, bright: 1.07 }[t] * light, Math.min(0.2, C * (0.72 + 0.7 * clamp((C - 0.05) / 0.09, 0, 1)) * { dark: 0.9, premium: 1, bright: 1.4 }[t]), h);
+      return fromLch((0.11 + L * 0.47 + 0.09 * amber(h) * clamp((C - 0.05) / 0.06, 0, 1)) * { dark: 0.72, premium: 1, bright: 1.07 }[t] * light, Math.min(0.2, C * (0.72 + 0.7 * clamp((C - 0.05) / 0.09, 0, 1)) * { dark: 0.9, premium: 1, bright: 1.4 }[t]), h);
     }
     /* Classic blend: every pixel keeps its own hue but is deepened, greys take the two
        leading hues, and a black-and-white cover shows its one colour in a corner. */
     let second = null, ash = 0, vivid = 0;            // ash: how black-and-white the cover is, 0 to 1
     const hueGap = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
+    /* Orange and gold are only orange and gold while they are light: dark ones turn brown, and moving them
+       towards red shows a colour the cover does not have. So they keep their hue and get more light. */
+    const amber = h => clamp((h - 34) / 9, 0, 1) * clamp((112 - h) / 18, 0, 1);
     const mixHue = (a, b, t) => (a + (((b - a + 540) % 360) - 180) * t + 360) % 360;
     function grade(rgb, gain = 1, dab = 0) {
       const [dim, faint, h] = toLch(rgb), bright = choice('tone') === 'bright', deep = choice('tone') === 'dark' ? 0.72 : 1;
@@ -579,12 +774,12 @@ html[data-rooms-page] [data-rooms-area="main-view"] > *{ visibility:hidden !impo
         return names([at(0.13 + lift, 0.006), at(0.17 + lift, 0.014), at(0.15 + lift, 0.010), at(0.23 + lift, 0.022), at(0.40 + lift * 0.5 + turn * 0.6, 0.030),
           at(0.60, 0.006, 260), at(0.83, 0.006, 260), at(0.95, 0.004, 260), at(0.96, 0.006, 80), at(0.86 + tier * 0.03, 0.010, 265)]);
       }
-      const hue = MODE === 'winter' ? mixHue(lead[2], 245, 0.7) : lead[2] > 42 && lead[2] < 75 ? 42 + (lead[2] - 42) * 0.35 : lead[2];   // dark orange is brown: keep it burnt orange
+      const hue = MODE === 'winter' ? mixHue(lead[2], 245, 0.7) : lead[2], gold = amber(hue) * clamp(lead[1] / 0.09, 0, 1);
       const chroma = (bright ? clamp(lead[1] * 1.2, 0.10, 0.20) : clamp(lead[1], 0.06, 0.15)) * (hue > 38 && hue < 75 ? 1.15 : 1), shine = 0.74 + tier * 0.10;
       const pale = chroma * (1 - 0.7 * ash);
       return names([
         fromLch((dark ? 0.095 : 0.140) + lift - 0.02 * ash, pale * (0.40 + tier * 0.25), hue), fromLch((dark ? 0.120 : 0.178) + lift, pale * 0.6, hue),
-        fromLch((dark ? 0.110 : 0.162) + lift, pale * 0.55, hue), fromLch((dark ? 0.170 : 0.244) + lift, pale * 0.72, hue), fromLch((bright ? 0.43 + lift * 0.7 : dark ? 0.27 : 0.36 + lift * 0.4) + turn, pale * (dark ? 0.8 : 1), hue),
+        fromLch((dark ? 0.110 : 0.162) + lift, pale * 0.55, hue), fromLch((dark ? 0.170 : 0.244) + lift, pale * 0.72, hue), fromLch((bright ? 0.43 + lift * 0.7 : dark ? 0.27 : 0.36 + lift * 0.4) + turn + gold * (dark ? 0.05 : 0.1), pale * (dark ? 0.8 : 1), hue),
         metal(shine - 0.20, 0.09, hue), metal(shine, 0.14, hue), metal(Math.min(0.96, shine + 0.15), 0.055, hue),
         metal(0.955, 0.018, hue), metal(0.86 + tier * 0.03, 0.014, hue)]);
     }
@@ -592,9 +787,9 @@ html[data-rooms-page] [data-rooms-area="main-view"] > *{ visibility:hidden !impo
        browns become cognac and olives old gold; a cover without colour stays grey. */
     function jewels(leads) {
       const [first, ...rest] = leads.map(toLch), t = choice('tone'), k = { dark: 0.76, premium: 1, bright: 1.1 }[t] * (MODE === 'lighttones' ? 1.12 : MODE === 'darktones' ? 0.82 : 1);
-      const fine = h => (h > 40 && h < 78 ? 40 + (h - 40) * 0.4 : h >= 78 && h < 122 ? 84 : h), rich = C => (C < 0.012 ? C : clamp(C * 1.5, 0.05, t === 'bright' ? 0.19 : 0.145));
-      const other = first[1] < 0.012 ? null : rest.find(x => x[1] > 0.035 && hueGap(x[2], first[2]) > 35), h = fine(first[2]), C = rich(first[1]);
-      return [fromLch(0.17 * k, C * 0.32, h), fromLch(0.39 * k, C, h), fromLch(0.54 * k, Math.min(C * 0.36, 0.045), h), ...(other ? [fromLch(0.36 * k, rich(other[1]) * 0.9, fine(other[2]))] : [])];
+      const fine = h => (h >= 90 && h < 122 ? 90 : h), rich = C => (C < 0.012 ? C : clamp(C * 1.5, 0.05, t === 'bright' ? 0.19 : 0.145));
+      const other = first[1] < 0.012 ? null : rest.find(x => x[1] > 0.035 && hueGap(x[2], first[2]) > 35), h = fine(first[2]), C = rich(first[1]), glow = amber(h) * clamp(first[1] / 0.09, 0, 1) * 0.12;
+      return [fromLch(0.17 * k, C * 0.32, h), fromLch((0.39 + glow) * k, C, h), fromLch((0.54 + glow * 0.6) * k, Math.min(C * 0.36, 0.045), h), ...(other ? [fromLch((0.36 + amber(fine(other[2])) * 0.1) * k, rich(other[1]) * 0.9, fine(other[2]))] : [])];
     }
     /* The window's own colours, all from one colour of the cover, as strong or as pale as it is there. */
     function palette(lead, meanL) {
@@ -610,19 +805,20 @@ html[data-rooms-page] [data-rooms-area="main-view"] > *{ visibility:hidden !impo
     const names = list => Object.fromEntries(list.map((rgb, i) => ['--lux-' + NAMES[i], rgb]));
     /* Three shades of a petal, light to dark: the rose, a deeper rose, a pale one, and the album's own colour. */
     const petals = () => {
-      if (choice('fall') === 'night') return { glow: [['rgba(255,250,214,1)', 'rgba(255,226,130,.5)', 'rgba(255,205,90,.12)', 'rgba(255,205,90,0)']] };
-      if (choice('fall') === 'ocean') return { bubble: [['rgba(255,255,255,.03)', 'rgba(220,244,255,.05)', 'rgba(215,242,255,.5)']] };
+      if (mood() === 'sunny') return { glow: [['rgba(255,247,214,.95)', 'rgba(255,214,120,.42)', 'rgba(255,190,80,.1)', 'rgba(255,190,80,0)']] };
+      if (mood() === 'night') return { glow: [['rgba(255,250,214,1)', 'rgba(255,226,130,.5)', 'rgba(255,205,90,.12)', 'rgba(255,205,90,0)']] };
+      if (mood() === 'ocean') return { bubble: [['rgba(255,255,255,.03)', 'rgba(220,244,255,.05)', 'rgba(215,242,255,.5)']] };
       const rose = roseFor(tint), h = clamp(rose > 180 ? rose - 360 : rose, 17, 27), of = (hue, C, ...Ls) => Ls.map(L => `rgb(${fromLch(L, C, hue)})`), album = of(tint === null ? h : tint, tint === null ? 0.01 : 0.12, 0.78, 0.62, 0.44);
-      if (choice('fall') === 'christmas') return { flake: [['#fff', '#fff']], star: [of(85, 0.16, 0.9, 0.8, 0.62)], cane: [['#fff', '#fff']], bauble: [of(25, 0.21, 0.66, 0.5, 0.3), of(150, 0.14, 0.62, 0.44, 0.26), of(85, 0.14, 0.88, 0.74, 0.5)] };
-      if (choice('fall') === 'autumn') return { maple: [of(30, 0.19, 0.66, 0.52, 0.36), of(48, 0.17, 0.76, 0.63, 0.45), of(78, 0.15, 0.86, 0.74, 0.55)], leaf: [of(62, 0.15, 0.8, 0.66, 0.48), of(38, 0.15, 0.62, 0.5, 0.34), album] };
+      if (mood() === 'christmas') return { flake: [['#fff', '#fff']], star: [of(85, 0.16, 0.9, 0.8, 0.62)], cane: [['#fff', '#fff']], bauble: [of(25, 0.21, 0.66, 0.5, 0.3), of(150, 0.14, 0.62, 0.44, 0.26), of(85, 0.14, 0.88, 0.74, 0.5)] };
+      if (mood() === 'autumn') return { maple: [of(30, 0.19, 0.66, 0.52, 0.36), of(48, 0.17, 0.76, 0.63, 0.45), of(78, 0.15, 0.86, 0.74, 0.55)], leaf: [of(62, 0.15, 0.8, 0.66, 0.48), of(38, 0.15, 0.62, 0.5, 0.34), album] };
       return { petal: [of(h, 0.2, 0.6, 0.48, 0.32), of(h, 0.18, 0.5, 0.4, 0.26), of(h - 4, 0.12, 0.78, 0.66, 0.5)], heart: [of(h, 0.22, 0.64, 0.52, 0.36), of(h - 3, 0.17, 0.72, 0.6, 0.44)], kiss: [of(h, 0.22, 0.58, 0.5, 0.4), of(h, 0.19, 0.48, 0.41, 0.32)] };
     };
     /* A mood is a filter over the album's colours, as in a film: every colour leans a little
        towards the mood and gets a breath of its light, but red stays a red and blue a blue.
        [hues, its light's strength, how much light, furthest lean in degrees, colour gain] */
-    const AIR = { romantic: [[14], 0.17, 0.25, 34, 1.1], rain: [[250], 0.085, 0.2, 22, 0.88], snow: [[232], 0.06, 0.22, 18, 0.8], autumn: [[46, 72], 0.13, 0.25, 30, 1.04], ocean: [[212], 0.11, 0.22, 28, 0.95], night: [[280], 0.1, 0.22, 26, 0.94], christmas: [[26, 152], 0.15, 0.22, 28, 1.06] };
+    const AIR = { romantic: [[14], 0.17, 0.25, 34, 1.1], rain: [[250], 0.085, 0.2, 22, 0.88], snow: [[232], 0.06, 0.22, 18, 0.8], autumn: [[46, 72], 0.13, 0.25, 30, 1.04], ocean: [[212], 0.11, 0.22, 28, 0.95], night: [[280], 0.1, 0.22, 26, 0.94], christmas: [[26, 152], 0.15, 0.22, 28, 1.06], sunny: [[84, 62], 0.15, 0.25, 26, 1.06] };
     function wash(rgb) {
-      const air = flag('tint') && AIR[choice('fall')];
+      const air = flag('tint') && AIR[mood()];
       if (!air) return rgb;
       const [hues, strong, share, lean, gain] = air, [L, C, h] = toLch(rgb), hue = hues.reduce((a, b) => (hueGap(h, b) < hueGap(h, a) ? b : a)), way = (hue - h + 540) % 360 - 180;
       const near = C < 0.03 ? 1 : 1 - Math.abs(way) / 180;                            // greys take the mood fully, opposite colours keep their own
@@ -750,22 +946,43 @@ html[data-rooms-page] [data-rooms-area="main-view"] > *{ visibility:hidden !impo
       return { lab, C: Math.hypot(lab[1], lab[2]), share: g.length / pixels.length };
     }).filter(x => x.share > 0.012 || (x.C > 0.08 && x.share > 0.002)).sort((a, b) => b.share - a.share);
     found = found.reduce((kept, x) => { const twin = kept.find(k => near(k.lab, x.lab) < 0.1); if (twin) twin.share += x.share; else kept.push(x); return kept; }, []);
-    // The largest first, then whichever adds most: big, lively and unlike the ones already in.
-    // Another shade of the same colour (skin in light and in shadow) adds little.
-    const unlike = (a, b) => { const turn = Math.abs(Math.atan2(a.lab[1] * b.lab[2] - a.lab[2] * b.lab[1], a.lab[1] * b.lab[1] + a.lab[2] * b.lab[2])); return near(a.lab, b.lab) * (Math.min(a.C, b.C) > 0.025 && turn < 0.4 ? 0.3 : 1); };
-    const swatches = [found.shift()];
-    while (found.length) {
-      const worth = x => Math.pow(x.share, 0.35) * (0.03 + Math.min(...swatches.map(k => unlike(k, x)))) * (1 + 75 * x.C * x.C);
-      found.sort((a, b) => worth(b) - worth(a));
-      swatches.push(found.shift());
+    /* Shades of one colour are one family: sky, royal and navy are all "the blue". Only among reds and
+       browns does strength matter too, or skin and a red shirt would be the same. Greys: by lightness. */
+    const hueOf = lab => (Math.atan2(lab[2], lab[1]) * 180 / Math.PI + 360) % 360, warm = h => h > 10 && h < 80;
+    const kin = (a, b) => {
+      if (a.C < 0.03 || b.C < 0.03) return a.C < 0.045 && b.C < 0.045 && Math.abs(a.lab[0] - b.lab[0]) < 0.28;
+      const p = hueOf(a.lab), q = hueOf(b.lab), gap = Math.min(Math.abs(p - q), 360 - Math.abs(p - q));
+      return warm(p) && warm(q) ? gap < 24 && Math.abs(a.C - b.C) < 0.06 : gap < 32;
+    };
+    const seen = x => x.C * Math.max(0.1, Math.min(1, (x.lab[0] - 0.14) / 0.2));     // a colour that is nearly black is hardly seen as one
+    const say = x => Math.sqrt(x.share) * Math.pow(0.01 + seen(x), 1.3);             // the shade that speaks for its family: clear, and enough of it
+    const families = [];
+    for (const x of [...found].sort((a, b) => say(b) - say(a))) {
+      const home = families.find(f => kin(f, x));
+      if (home) { home.share += x.share; home.shades.push(x); } else families.push({ ...x, shades: [x] });
+    }
+    /* The main colour is what most of the cover is made of; strength helps, but a small bright patch
+       does not beat it. Skin steps back only for another colour with a real part of the cover. */
+    const skin = f => f.C < 0.12 && hueOf(f.lab) > 25 && hueOf(f.lab) < 95, plain = f => Math.max(0.04, Math.min(1, warm(hueOf(f.lab)) ? (seen(f) - 0.02) / 0.05 : (seen(f) - 0.012) / 0.04));
+    const weight = f => Math.pow(f.share, 0.8) * Math.pow(Math.min(0.01 + seen(f), 0.16), 0.9) * plain(f) * (skin(f) && families.some(g => g !== f && seen(g) > 0.06 && !skin(g) && g.share > 0.05) ? 0.5 : 1);
+    families.sort((a, b) => weight(b) - weight(a));
+    const swatches = families.slice(0, 5);
+    // A cover of one colour: one more shade of it, clearly lighter or darker, not five that look the same.
+    if (swatches.length < 3) {
+      const far = x => Math.abs(x.lab[0] - swatches[0].lab[0]), other = swatches[0].shades.filter(x => far(x) > 0.14).sort((a, b) => far(b) * b.share ** 0.3 - far(a) * a.share ** 0.3)[0];
+      if (other) swatches.push(other);
     }
     for (const x of swatches) x.rgb = Lux.oklabToRgb(x.lab);
-    // For buttons and glows: the liveliest colours. Skin and brown are on most covers and say less.
-    const lively = x => { const h = Lux.toLch(x.rgb)[2]; return Math.pow(x.share, 0.6) * Math.pow(x.C, 1.3) * (h > 25 && h < 85 && x.C < 0.13 ? 0.45 : 1); };
-    const leads = [...swatches].sort((a, b) => lively(b) - lively(a)), picked = leads.map(x => x.rgb);
-    picked.real = Math.max(1, leads.filter(x => x.C > 0.04 && x.share > 0.05 && lively(x) > lively(leads[0]) * 0.4).length);
+    const picked = swatches.map(x => x.rgb);
+    // Those that take turns leading: only colours the cover is really made of.
+    picked.real = Math.max(1, swatches.filter(x => families.includes(x) && x.C > 0.04 && x.share > 0.08 && weight(x) > weight(swatches[0]) * 0.4).length);
     picked.swatches = swatches;
-    picked.classic = leading(data);
+    // Classic blend starts from the same main colour.
+    const classic = picked.classic = leading(data);
+    if (classic && swatches[0].C > 0.03) {
+      const main = hueOf(swatches[0].lab), off = c => { const d = Math.abs(Lux.toLch(c)[2] - main); return Math.min(d, 360 - d); }, at = classic.findIndex((c, i) => i < classic.real && off(c) < 32);
+      if (at < 0) { classic.unshift(picked[0]); classic.real = Math.min(4, classic.real + 1); } else classic.unshift(...classic.splice(at, 1));
+    }
     picked.meanL = mean(pixels)[0];
     return picked;
   }
@@ -779,7 +996,13 @@ html[data-rooms-page] [data-rooms-area="main-view"] > *{ visibility:hidden !impo
   backdrop.setAttribute('aria-hidden', 'true');
   /* The colours that take turns leading, and those the window shows. */
   const leads = () => (choice('palette') === 'classic' && sample.classic) || sample;
-  const inUse = () => (choice('palette') === 'signature' ? Lux.jewels(sample).map(Lux.wash) : choice('palette') === 'classic' ? ['deep', 'mid', 'metal-low', 'metal', 'metal-high'].map(n => shown ? shown['--lux-' + n] : sample[0]) : sample.swatches.slice(0, 5).map(x => Lux.wash(x.rgb)));
+  /* The five (or fewer) colours a palette makes of this album; the one in use as it stands now. */
+  function inUse(way = choice('palette')) {
+    if (way === 'signature') return Lux.jewels(sample).map(Lux.wash);
+    if (way === 'album') return sample.swatches.slice(0, 5).map(x => Lux.wash(x.rgb));
+    const list = sample.classic || sample, now = way === choice('palette') && shown, set = now || (list.stats ? Lux.blend(list, list.stats.meanL, list.stats.grey) : Lux.palette(list[0], sample.meanL || 0.4));
+    return ['deep', 'mid', 'metal-low', 'metal', 'metal-high'].map(n => (now ? set['--lux-' + n] : Lux.wash(set['--lux-' + n])));
+  }
   /* Vinyl's record: the album on the label, a black ring round it with the names. */
   const record = el('div', { id: 'rooms-record' }, el('div', { className: 'turning', innerHTML: '<div class="label"><img alt=""><svg viewBox="0 0 100 100"><path id="rooms-ring" fill="none" d="M50 10a40 40 0 1 1-.01 0"/><text><textPath href="#rooms-ring"></textPath></text></svg></div>' }));
   record.setAttribute('aria-hidden', 'true');
@@ -880,7 +1103,7 @@ html[data-rooms-page] [data-rooms-area="main-view"] > *{ visibility:hidden !impo
   const SHADER = `precision highp float;
 uniform vec2 R; uniform float T, M, K, V; uniform vec4 X; uniform vec3 O; uniform sampler2D A, B; uniform vec4 Q[5];
 // One look: style, picture, place and turn, three colours. W = 1 while it spreads over the one before.
-uniform int S; uniform float F, W, U, Y, Z; uniform vec4 N; uniform vec3 G, D, H;
+uniform int S; uniform float F, W, U, Y, Z; uniform vec4 N; uniform vec3 G, D, H; uniform float J;
 float side; vec4 turn;
 float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
@@ -908,7 +1131,7 @@ vec4 ribs(float x, float y, vec2 n){ float r = fract(x) - .5, l = fbm(vec2(floor
     .2 * smoothstep(.09, 0., abs(r + .31)) * (.25 + l) + .07 * smoothstep(.05, 0., abs(r - .4))); }
 vec3 scene(){
   side = F; turn = N;
-  vec3 c; vec2 uv = gl_FragCoord.xy / R, at = (gl_FragCoord.xy - .5 * R) / R.y, p = at; float t = T, glow = 0.;
+  vec3 c; vec2 uv = gl_FragCoord.xy / R, at = (gl_FragCoord.xy - .5 * R) / R.y, p = at * J; float t = T, glow = 0.;
   // Every song sits differently: rings and rays get another centre, the rest another angle.
   if (S == 12 || S == 16) p -= N.zw * (S == 16 ? 1.5 : 1.);
   else if (S == 5 || S == 18) p.x *= sign(N.x);
@@ -1018,7 +1241,7 @@ void main(){
     soft.width = soft.height = 128;
     const pen = soft.getContext('2d');
     const small = Object.assign(document.createElement('canvas'), { width: 40, height: 40 }).getContext('2d', { willReadFrequently: true });
-    let gl = null, at = {}, textures = [], cover = null, clock = 40, last = 0, look = null, old = null, wave = 1, pace = 1, origin = [0, 0, 1], spot = -1, want = {}, bare = true;
+    let gl = null, at = {}, textures = [], cover = null, clock = 40, last = 0, look = null, old = null, beside = null, wave = 1, pace = 1, origin = [0, 0, 1], spot = -1, want = {}, bare = true;
 
     const PACE = { slow: 0.8, medium: 1.8, fast: 2.7 }, LEVEL = { subtle: 0, medium: 0.5, high: 1 };
 
@@ -1038,7 +1261,7 @@ void main(){
     }
 
     function start() {
-      gl = backdrop.getContext('webgl', { alpha: false, antialias: false, depth: false, powerPreference: 'low-power' });
+      gl = backdrop.getContext('webgl', { alpha: false, antialias: false, depth: false, powerPreference: stored('power') === 'light' ? 'low-power' : 'high-performance' });
       if (!gl) return;                                 // no graphics card: the plain ground colour stays
       const program = gl.createProgram();
       for (const [type, source] of [[gl.VERTEX_SHADER, 'attribute vec2 v; void main(){ gl_Position = vec4(v, 0, 1); }'], [gl.FRAGMENT_SHADER, SHADER]]) {
@@ -1054,12 +1277,13 @@ void main(){
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(gl.getAttribLocation(program, 'v'), 2, gl.FLOAT, false, 0, 0);
-      for (const name of 'RTMKVXOABSFNGDHWQUYZ') at[name] = gl.getUniformLocation(program, name);
+      for (const name of 'RTMKVXOABSFNGDHWQUYZJ') at[name] = gl.getUniformLocation(program, name);
       textures = [gl.createTexture(), gl.createTexture()];
       gl.enable(gl.BLEND);
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE);
       gl.uniform1i(at.A, 0);
       gl.uniform1i(at.B, 1);
+      beside = null;
       if (!cover) setCover(null);
       upload(0);
       upload(1);
@@ -1133,12 +1357,11 @@ void main(){
 
     let going = 1;
     function draw(now) {
-      requestAnimationFrame(draw);
-      if (now - last < (going < 0.14 && wave >= 1 ? 95 : 30) || !gl || !(look || want.tone) || suspended || room === 'off') return;
+      if ((going < 0.14 && wave >= 1 && now - last < 95) || !gl || !(look || want.tone) || suspended || room === 'off') return;
       const dt = Math.min(0.1, (now - last) / 1000), side = sidebar();
       last = now;
       // Reduced motion: draw only when something changed.
-      const still = calm.matches, state = [room, side, choice('visible'), full(), innerWidth, innerHeight].join();
+      const still = calm.matches, state = [room, side, choice('visible'), full(), innerWidth, innerHeight, mini && mini.size()].join();
       if (!look || want.tone || want.cover || look.style !== room || (room === 'fluted' && look.ribs !== pattern())) {
         if (wave >= 1 || calm.matches) change(); else pace = Math.max(pace, 1.6);       // hurry the running one along
       } else if (still && wave >= 1 && draw.state === state) return;
@@ -1148,18 +1371,46 @@ void main(){
       going += ((root.hasAttribute('data-room-playing') ? 1 : 0.1) - going) * Math.min(1, dt * 1.6);
       clock += calm.matches ? 0 : dt * speed * going;
       wave = calm.matches ? 1 : Math.min(1, wave + dt * pace * (speed + 1.8) / 3.6);
-      const w = Math.min(960, Math.round(innerWidth / 2)), h = Math.round(w * innerHeight / innerWidth);
-      if (backdrop.width !== w || backdrop.height !== h) { backdrop.width = w; backdrop.height = h; gl.viewport(0, 0, w, h); }
-      gl.uniform2f(at.R, w, h);
+      const [most, part] = { light: [640, 0.34], balanced: [960, 0.5], boost: [1920, 0.8] }[choice('power')], w = Math.min(most, Math.round(innerWidth * part)), h = Math.round(w * innerHeight / innerWidth);
+      if (backdrop.width !== w || backdrop.height !== h) { backdrop.width = w; backdrop.height = h; }
       gl.uniform1f(at.T, clock);
       gl.uniform1f(at.M, wave);
       gl.uniform3f(at.O, ...origin);
-      const level = LEVEL[choice('visible')] * (full() ? 0.5 : 1);   // full screen stays softer, as in Reelist
+      const level = LEVEL[choice('visible')];
+      if (mini) {
+        const [a, b] = mini.size(), fit = Math.min(1, w / a, h / b), small = [Math.max(1, Math.round(a * fit)), Math.max(1, Math.round(b * fit))];
+        apart(...small);
+        picture(...small, level * (room === 'fluted' ? 0.42 : 0.6), 0.1, [0, 0, 0, 0], [0.012, 0.03, 0.988, 0.97, ...Array(16).fill(0)], 0.5);
+        gl.readPixels(0, 0, ...small, gl.RGBA, gl.UNSIGNED_BYTE, beside.bytes);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        mini.show(...small, beside.bytes);
+      }
+      if (!nap) picture(w, h, level * (full() ? 0.5 : 1), full() ? 0.13 : 0.078, side, room === 'liquid' && sheets());   // full screen stays softer, as in Reelist
+    }
+
+    /* The pop-out is drawn beside the canvas, never on it: while Spotify's own window rests it would stay there. */
+    function apart(w, h) {
+      if (!beside) beside = { frame: gl.createFramebuffer(), sheet: gl.createTexture() };
+      gl.bindFramebuffer(gl.FRAMEBUFFER, beside.frame);
+      if (beside.w === w && beside.h === h) return;
+      Object.assign(beside, { w, h, bytes: new Uint8Array(w * h * 4) });
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, beside.sheet);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, beside.sheet, 0);
+    }
+
+    /* One picture, w by h, from the lower left corner. most: the brightest a surface may be, more where the text is large. */
+    function picture(w, h, level, most, side, glass, zoom = 1) {
+      gl.viewport(0, 0, w, h);
+      gl.uniform2f(at.R, w, h);
       gl.uniform1f(at.K, 0.3 + level * 0.8);
       gl.uniform1f(at.V, level);
-      gl.uniform1f(at.Y, full() ? 0.13 : 0.078);          // the brightest a surface may be: more where the text is large
+      gl.uniform1f(at.Y, most);
+      gl.uniform1f(at.J, zoom);                          // a small window gets larger, calmer shapes
       gl.uniform4f(at.X, ...side);
-      if (room === 'liquid') gl.uniform4fv(at.Q, sheets());
+      if (room === 'liquid') gl.uniform4fv(at.Q, glass);
       for (const [l, spreading] of wave < 1 ? [[old, 0], [look, 1]] : [[look, 0]]) {
         gl.uniform1i(at.S, ROOMS.findIndex(r => r[0] === l.style) - 1);
         gl.uniform1f(at.F, l.slot);
@@ -1175,7 +1426,7 @@ void main(){
     backdrop.addEventListener('webglcontextlost', e => { e.preventDefault(); gl = null; });
     backdrop.addEventListener('webglcontextrestored', start);
     start();
-    requestAnimationFrame(draw);
+    animate(draw, 'back', true);
     const linear = v => Math.pow(v / 255, 2.2);
     return { setCover, setTone(next, slow) { want.tone = [...next['--lux-ground'], ...next['--lux-mid'], ...next['--lux-metal']].map(linear); want.slow = slow && !want.cover; } };
   })();
@@ -1184,12 +1435,12 @@ void main(){
      the next palette in six steps, a second apart, rather than every frame. */
   let lead = 0, shown = null, walk = 0, falling = null;
   function paint(slowly) {
-    const list = leads(), real = list.real || list.length, turn = lead % real;
+    const list = leads(), real = list.real || list.length, turn = lead % 2 && real > 1 ? 1 + (lead >> 1) % (real - 1) : 0;     // every second turn is the main colour's
     const next = list.stats ? Lux.blend(list.map((c, i) => (i < real ? list[(i + turn) % real] : c)), list.stats.meanL, list.stats.grey) : Lux.palette(choice('palette') === 'signature' ? Lux.jewels([...list.slice(turn), ...list.slice(0, turn)])[1] : list[turn], sample.meanL || 0.4);
     for (const name in next) next[name] = Lux.wash(next[name]);
     const from = shown, STEPS = slowly && from ? 6 : 1;
     Flow.setTone(next, slowly);
-    if (falling && falling.kind === choice('fall')) falling.dye();
+    if (falling && falling.kind === mood()) falling.dye();
     clearInterval(walk);
     let step = 0;
     const move = () => {
@@ -1209,7 +1460,7 @@ void main(){
   /* Now and then the next colour of the cover takes the lead. */
   let waited = 0;
   setInterval(() => {
-    if (!flag('drift') || document.hidden || suspended || room === 'off' || calm.matches) return;
+    if (!flag('drift') || nap || suspended || room === 'off' || calm.matches) return;
     if ((leads().real || leads().length) < 2 || ++waited < { slow: 40, medium: 22, fast: 10 }[choice('speed')]) return;
     waited = 0;
     lead++;
@@ -1250,15 +1501,23 @@ void main(){
   let grid = null;
   const gridWatcher = new MutationObserver(tagPanels);
 
+  /* Read again every time: Spotify may finish its top bar later than we start, and
+     gives it another place when a banner comes or goes. */
   function tagPanels() {
     if (!grid) return;
-    for (const node of grid.children) {
-      if (node.dataset.roomsArea) continue;
-      const cs = getComputedStyle(node);
-      const area = cs.gridRowEnd;
+    const rows = [...grid.children].map(node => [node, getComputedStyle(node)]);
+    for (const [node, cs] of rows) {
+      const area = cs.gridRowEnd, nav = area === 'global-nav';
       // Overlays such as cinema mode span several areas; leave those opaque. The top bar may take the banner's row too.
-      const tall = area === 'global-nav' && cs.gridRowStart !== area;
-      if (AREAS.includes(area) && (tall || (cs.gridRowStart === area && cs.gridColumnStart === area))) { node.dataset.roomsArea = area; node.toggleAttribute('data-rooms-tall', tall); }
+      const tall = nav && cs.gridRowStart !== area;
+      if (!AREAS.includes(area) || !(tall || (cs.gridRowStart === area && cs.gridColumnStart === area))) continue;
+      if (node.dataset.roomsArea !== area) node.dataset.roomsArea = area;
+      if (!nav) continue;
+      node.toggleAttribute('data-rooms-tall', tall);
+      // Under an empty banner row there are two gaps to close, not one.
+      const empty = !tall && getComputedStyle(grid).gridTemplateAreas.includes('top-banner') && !rows.some(([n, c]) => c.gridRowStart === 'top-banner' && n.offsetHeight);
+      node.style.setProperty('--rooms-lift', empty ? 2 : 1);
+      gridWatcher.observe(node, { attributes: true, attributeFilter: ['class'] });
     }
   }
 
@@ -1285,16 +1544,15 @@ void main(){
   const iconButton = (label, path, onclick, extra = '') =>
     el('button', { type: 'button', className: 'rooms-icon ' + extra, title: label, ariaLabel: label, innerHTML: icon(path), onclick });
 
+  /* The logo: ROOM, and in softer lines what makes ALONE of the same letters: the bar of A in the leg of R, L before the O, N inside M, E on its side. */
+  const logo = () => el('div', { className: 'rooms-logo', role: 'img', ariaLabel: 'Room Alone', innerHTML: `<svg viewBox="-2 -2 531 194" fill="#fff" fill-rule="evenodd"><path d="M0 0h18v190h-18z"/><path d="M17 0H52a42 47.5 0 0 1 0 95H17zM17 4V91H43a32 43.5 0 0 0 0-87z"/><path d="M15 94H35C54 133 62 176.7 104 187.15C105 190 100 190 94 190C58 192 44 157.7 15 94z"/><g transform="translate(116)"><path d="M50 0a50 95 0 0 1 0 190a50 95 0 0 1 0-190zM50 4a32 91 0 0 0 0 182a32 91 0 0 0 0-182z"/></g><g transform="translate(230)"><path d="M50 0a50 95 0 0 1 0 190a50 95 0 0 1 0-190zM50 4a32 91 0 0 0 0 182a32 91 0 0 0 0-182z"/></g><g transform="translate(344)"><path d="M0 0h4.5v190h-4.5z"/><path d="M0 0h20L75 190h-20z"/><path d="M126.5 0h4.5L69.5 190h-4.5z"/><path d="M114 0h18v190h-18z"/></g><path opacity=".62" d="M17 143h30v4h-30zM108 0h4v190h-4zM112 186h84v4h-84zM409 0h4v182h-4zM475 0h52v4h-52zM475 92h40v4h-40zM475 186h52v4h-52z"/></svg>` });
+
   const current = kind => (kind === 'font' || kind === 'room' ? localStorage.getItem(kind === 'font' ? FONT_KEY : KEY) : stored(kind));
   function markPressed() {
     document.querySelectorAll('.rooms-row button[data-kind]').forEach(b =>
       b.setAttribute('aria-pressed', String(b.dataset.id === current(b.dataset.kind))));
     document.querySelectorAll('[data-only]').forEach(e => { e.hidden = current('room') !== e.dataset.only; });
-    document.querySelectorAll('.rooms-swatches').forEach(e => {
-      e.replaceChildren(...inUse().map(rgb => { const dot = el('i'); dot.style.background = `rgb(${rgb})`; return dot; }));
-      e.closest('.rooms-card').querySelector('p').textContent = { classic: 'The older look: one main colour of the album, blended softly through everything.', album: 'The real colours of the picture, just as they are: hair, skin, shirt, sky.',
-        signature: 'A designer’s set made from the album: a deep ink, one or two jewel colours and a soft satin light.' }[choice('palette')];
-    });
+    document.querySelectorAll('.rooms-swatches').forEach(e => e.replaceChildren(...inUse(e.dataset.way).map(rgb => { const dot = el('i'); dot.style.background = `rgb(${rgb})`; return dot; })));
   }
 
   function setChoice(name, id, save = true) {
@@ -1336,6 +1594,7 @@ void main(){
     root.toggleAttribute('data-rooms-hand', ['couture', 'signature', 'parisian', 'romance', 'notebook', 'tempting'].includes(font));
     root.dataset.roomsButtons = choice('buttons');
     root.dataset.roomsCover = choice('cover');
+    root.dataset.roomsVisible = choice('visible');
     root.toggleAttribute('data-rooms-side', flag('side'));
     setCursor();
     if (suspended || room === 'off') delete root.dataset.room;
@@ -1350,7 +1609,7 @@ void main(){
     round: ''
   };
   function setCursor() {
-    const shape = choice('fall') === 'romantic' ? 'heart' : choice('words') === 'petals' ? 'petal' : 'round', colour = root.style.getPropertyValue('--lux-metal-high');
+    const shape = mood() === 'romantic' ? 'heart' : choice('words') === 'petals' ? 'petal' : 'round', colour = root.style.getPropertyValue('--lux-metal-high');
     const body = shape === 'round'                     // a small light inside a thin ring
       ? `<circle cx="12" cy="12" r="9" fill="${colour}" fill-opacity=".14" stroke="${colour}" stroke-opacity=".75" stroke-width="1.2"/><circle cx="12" cy="12" r="3" fill="${colour}"/>`
       : `<path d="${SHAPES[shape]}" fill="${colour}" fill-opacity=".9" stroke="#000" stroke-opacity=".45" stroke-linejoin="round"/>`;
@@ -1402,7 +1661,7 @@ void main(){
     snow: { n: 130, fine: 2 }, rain: { n: 90 },
     romantic: { n: 34, types: ['petal', 'heart', 'petal', 'kiss', 'petal', 'heart', 'petal'] }, autumn: { n: 32, types: ['maple', 'leaf'] },
     christmas: { n: 50, types: ['flake', 'bauble', 'flake', 'cane', 'flake', 'star'] },
-    ocean: { n: 34, types: ['bubble'], up: 0.03 }, night: { n: 40, types: ['glow'], up: 0.008 }
+    ocean: { n: 34, types: ['bubble'], up: 0.03 }, night: { n: 40, types: ['glow'], up: 0.008 }, sunny: { n: 26, types: ['glow'], up: 0.012 }
   };
   const SIZES = { heart: 12, kiss: 15, petal: 13, maple: 13, leaf: 13, flake: 7, bauble: 11, cane: 14, star: 9, bubble: 5, glow: 6 };
   const UPRIGHT = ['heart', 'kiss', 'bauble', 'cane'];   // these only rock a little
@@ -1449,7 +1708,7 @@ void main(){
       gl_FragColor = vec4(c, 1.);
     }`;
   function waterGlass() {
-    const node = el('canvas', { id: 'rooms-water' }), gl = node.getContext('webgl', { antialias: false, depth: false, powerPreference: 'low-power' }), map = el('canvas'), g = map.getContext('2d'), at = {};
+    const node = el('canvas', { id: 'rooms-water' }), gl = node.getContext('webgl', { antialias: false, depth: false, powerPreference: stored('power') === 'light' ? 'low-power' : 'high-performance' }), map = el('canvas'), g = map.getContext('2d'), at = {};
     const stop = () => { node.remove(); const end = gl && gl.getExtension('WEBGL_lose_context'); if (end) end.loseContext(); };
     if (!gl) return { draw() {}, stop };
     const program = gl.createProgram();
@@ -1510,7 +1769,7 @@ void main(){
      filled part of the progress bar, until the mouse sweeps them off, the bar is pulled
      back, or the song ends; then they simply drop. Rain gathers and runs down the cover. */
   function fall() {
-    const kind = suspended ? 'none' : choice('fall');
+    const kind = suspended ? 'none' : mood();
     if (kind === (falling ? falling.kind : 'none')) return;
     if (falling) { falling.stop(); falling = null; }
     if (kind === 'none') return;
@@ -1610,8 +1869,8 @@ void main(){
       }
     };
     addEventListener('pointermove', sweep, { passive: true });
-    const mine = falling = { kind, canvas, frame: 0, dye() { if (drawn) shapes = petalShapes(); },
-      stop() { cancelAnimationFrame(mine.frame); removeEventListener('pointermove', sweep); canvas.remove(); if (glass) glass.stop(); },
+    const mine = falling = { kind, canvas, dye() { if (drawn) shapes = petalShapes(); },
+      stop() { mine.halt(); removeEventListener('pointermove', sweep); canvas.remove(); if (glass) glass.stop(); },
       /* The song is over: everything lets go, piece by piece. */
       release() { for (const l of ledges) drop(l, 0, 1, 0, 2.4); tell(); } };
     document.body.append(canvas);
@@ -1749,10 +2008,33 @@ void main(){
       }
     }
 
+    /* The sun just outside the top right corner: a warm glow and two sets of soft rays that pass each other. */
+    let sun = null;
+    function sunshine(W, H) {
+      if (!sun) {
+        const make = rays => {
+          const c = el('canvas', { width: 512, height: 512 }), g = c.getContext('2d'), light = g.createRadialGradient(256, 256, 0, 256, 256, 256);
+          for (const [at, a] of rays ? [[0, 0.5], [0.3, 0.3], [0.7, 0.1], [1, 0]] : [[0, 0.75], [0.16, 0.36], [0.42, 0.13], [1, 0]]) light.addColorStop(at, `rgba(255,${rays ? 224 : 206},${rays ? 150 : 120},${a})`);
+          g.fillStyle = light;
+          if (!rays) { g.fillRect(0, 0, 512, 512); return c; }
+          g.filter = 'blur(5px)';
+          for (let i = 0; i < 11; i++) { const a = (i + any() * 0.5) * 0.571, w = 0.05 + any() * 0.09; g.beginPath(); g.moveTo(256, 256); g.arc(256, 256, 256, a - w, a + w); g.fill(); }
+          return c;
+        };
+        sun = [make(0), make(1), make(1)];
+      }
+      const size = Math.max(W, H) * 1.15;
+      sun.forEach((c, i) => {
+        pen.globalAlpha = i ? 0.46 + 0.12 * Math.sin(time * 0.35 + i * 2) : 0.8;
+        plain(); pen.translate(W * 0.9, -H * 0.04); pen.rotate((i === 1 ? 1 : -1) * time * 0.018 * (i && 1));
+        pen.drawImage(c, -size / 2, -size / 2, size, size);
+      });
+      plain();
+    }
+
     const draw = now => {
-      mine.frame = requestAnimationFrame(draw);
       const busy = loose.length || drips.length;
-      if (now - last < (flow < 0.14 && !busy ? 95 : 33)) return;      // 30 pictures a second, 10 while paused
+      if (flow < 0.14 && !busy && now - last < 95) return;      // 10 pictures a second while paused
       const real = Math.min(0.1, (now - last) / 1000), dt = calm.matches ? 0 : real, W = innerWidth, H = innerHeight, w = Math.round(W / fine), h = Math.round(H / fine);
       last = now;
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -1777,10 +2059,11 @@ void main(){
       pen.clearRect(0, 0, w, h);
       plain();
       if (kind === 'christmas' && full()) lights(W);
+      if (kind === 'sunny') sunshine(W, H);
       if (love) candles(dt, W, H);
       pen.fillStyle = pen.strokeStyle = rain ? '#dfeaf6' : '#fff';
       pen.lineCap = pen.lineJoin = 'round';
-      const shown = rain ? flakes.length * Math.min(1, 0.3 + flow * 0.5) : flakes.length;      // a calm song: a light rain
+      const shown = flakes.length * (rain ? Math.min(1, 0.3 + flow * 0.5) : 1) * (choice('power') === 'light' ? 0.6 : 1);      // a calm song: a light rain
       for (let i = 0; i < shown; i++) {
         const f = flakes[i], step = f.fall * dt * flow;
         f.y += step;
@@ -1846,13 +2129,14 @@ void main(){
     };
     mine.pace = 1;
     study();
-    mine.frame = requestAnimationFrame(draw);
+    mine.halt = animate(draw, 'mood');
   }
 
   function setFlag(name, on) {
     localStorage.setItem('rooms:' + name, on ? 'on' : 'off');
-    if (name === 'hinglish' || name === 'lyrics') for (const ui of [player, side]) if (ui && ui.names) { nameSong(ui); bare(ui); ui.stars = []; if (ui.found) { drawLyrics(ui); tick(ui); } }
+    if (name === 'hinglish' || name === 'lyrics' || name === 'popwords') for (const ui of places()) if (ui.names) { nameSong(ui); bare(ui); ui.stars = []; if (ui.found) { drawLyrics(ui); tick(ui); } }
     if (name === 'npv') mountSide();
+    if (name === 'strip' || name === 'stripline') tellStrip(true);
     if (name === 'tint') { paint(); Flow.setCover(); press(); }
     show();
     document.querySelectorAll(`[data-flag="${name}"]`).forEach(b => b.setAttribute('aria-pressed', String(on)));
@@ -1860,6 +2144,7 @@ void main(){
 
   /* A plain stylesheet link, tried again if the internet was not up yet. Once it
      is in, its rules are copied with the FIT sizes; until then it works as it is. */
+  const ownFonts = [];                                 // those of this PC, for the pop-out too
   let fontLink = null, fontTry = 0;
   function loadFonts() {
     if (fontLink && (fontLink.ready || Date.now() - fontTry < 8000)) return;
@@ -1957,9 +2242,14 @@ void main(){
       return button;
     };
     /* One setting: its name, a line about it, and its options (below, if there are many). */
+    const moving = on => { stripMoves = on; moveButton.textContent = on ? 'Fix it here' : 'Move'; moveButton.setAttribute('aria-pressed', String(on)); tellStrip(true); };
+    const moveButton = el('button', { type: 'button', textContent: stripMoves ? 'Fix it here' : 'Move', onclick() { if (!stripMoves && !stripOn()) setFlag('strip', true); moving(!stripMoves); } });
+    moveButton.setAttribute('aria-pressed', String(stripMoves));
     const item = (title, about, control, wide) => {
       control.setAttribute('aria-label', title);
-      return el('div', { className: 'rooms-item' + (wide ? ' wide' : '') }, el('div', {}, el('b', { textContent: title }), el('p', { textContent: about })), control);
+      const box = el('div', { className: 'rooms-item' + (wide ? ' wide' : '') }, el('div', {}, el('b', { textContent: title }), el('p', { textContent: about })), control);
+      box.dataset.item = title;
+      return box;
     };
     const pick = (name, about, wide) => item(CHOICES[name][0], about, row(name, CHOICES[name][1], (id, save) => setChoice(name, id, save)), wide);
     const card = (title, ...items) => el('section', {}, el('h3', { textContent: title }), el('div', { className: 'rooms-card' }, ...items));
@@ -1967,22 +2257,33 @@ void main(){
     const say = () => { const v = Number(sync.value); said.textContent = v ? `${Math.abs(v) / 1000} s ${v > 0 ? 'earlier' : 'later'}` : 'normal'; };
     sync.oninput = () => { localStorage.setItem('rooms:sync', sync.value); say(); };
     say();
+    // Three ways to use the cover, each shown with the colours it makes of this very album.
+    const WAYS = { classic: 'One colour leads: the album\'s main colour in five soft shades, from dark to light. Calm, all in one tone.',
+      album: 'The picture\'s own five colours, unchanged: skin stays skin, sky stays sky. The most faithful, often the most colourful.',
+      signature: 'A designer\'s set made from the album: a deep ink, one or two jewel colours and a satin light. The richest contrast.' };
+    const palette = pick('palette', 'Three ways to use the colours of the cover. The dots are what each one makes of this album.', true);
+    palette.lastChild.classList.add('ways');
+    for (const b of palette.lastChild.children) {
+      const dots = el('span', { className: 'rooms-swatches' });
+      dots.dataset.way = b.dataset.id;
+      b.replaceChildren(dots, el('b', { textContent: b.textContent }), el('span', { textContent: WAYS[b.dataset.id] }));
+    }
     const ribs = pick('ribs', 'Which way the ribs of the glass run.', true);
     ribs.dataset.only = 'fluted';
     const pages = {
       Style: ['M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z',
         card('Background', item('Style', 'What the whole window is made of. Shift + B: next style.', row('room', [...ROOMS, SURPRISE], setRoom), true), ribs),
-        card('Colour', pick('palette', '', true), item('Playing now', 'The colours in use for this album.', el('div', { className: 'rooms-swatches' })), pick('tone', 'How deep or strong they are.')),
+        card('Colour from the album', palette, pick('tone', 'Deep: dark and quiet. Balanced: in between. Vivid: bright and strong.')),
         card('Buttons', pick('buttons', 'What the selected and main buttons are made of.'))],
-      Mood: ['M8 14.5 2.3 8.8a3.7 3.7 0 0 1 5.2-5.2l.5.5.5-.5a3.7 3.7 0 0 1 5.2 5.2z', card('Falling around you', pick('fall', 'In full screen it gathers on the album, the progress bar and the names. Sweep it off with the mouse.', true), item('Blend mood into colours', 'A soft filter of the mood over the album\'s own colours. Off: the album\'s colours just as they are.', toggle('tint', flag('tint'))), item('Follow the song', 'Slow and light in quiet songs, faster in loud ones.', toggle('pace', flag('pace'))))],
+      Mood: ['M8 14.5 2.3 8.8a3.7 3.7 0 0 1 5.2-5.2l.5.5.5-.5a3.7 3.7 0 0 1 5.2 5.2z', card('Falling around you', pick('fall', `In full screen it gathers on the album, the progress bar and the names; sweep it off with the mouse. By the season changes with the months: now it is ${CHOICES.fall[1].find(c => c[0] === season())[1]}.`, true), item('Blend mood into colours', 'A soft filter of the mood over the album\'s own colours. Off: the album\'s colours just as they are.', toggle('tint', flag('tint'))), item('Follow the song', 'Slow and light in quiet songs, faster in loud ones.', toggle('pace', flag('pace'))))],
       Motion: ['M1 5c2.500-3 4.500-3 7 0s4.500 3 7 0v2.600c-2.500 3-4.500 3-7 0s-4.500-3-7 0zM1 10c2.500-3 4.500-3 7 0s4.500 3 7 0v2.600c-2.500 3-4.500 3-7 0s-4.500-3-7 0z',
-        card('Movement', pick('visible', 'How clearly the style shows.'), pick('speed', 'How fast it moves.'), item('Keep colours changing', 'The album\'s colours take turns during a song.', toggle('drift', flag('drift'))))],
+        card('Movement', pick('visible', 'How strong the background is, and how clear the glass of the panels over it.'), pick('speed', 'How fast it moves.'), item('Keep colours changing', 'The album\'s colours take turns during a song.', toggle('drift', flag('drift')))), card('Your computer', pick('power', 'Your graphics card draws the background. Light: fewer, simpler pictures, for a cool and quiet laptop. Boost: twice as many and sharper, for a strong graphics card.'), item('Rest when nobody is watching', 'Every animation stops while Spotify is minimised or hidden, and after two minutes with the music paused. On another monitor it keeps going.', toggle('rest', flag('rest'))))],
       Font: ['M7 2h2l5 12h-2.300l-1.200-3h-5l-1.200 3H2zm1 2.800L6.300 9h3.400z', card('Font', item('Font', 'For titles and lyrics. Shift + F: next font.', row('font', [...FONTS, SURPRISE], setFont), true))],
       Lyrics: ['M1 3h14v2H1zM1 7h10v2H1zM1 11h12v2H1z', card('Language', item('Hinglish lyrics', 'Hindi, Punjabi, Haryanvi, Tamil and other scripts in English letters, to sing along. Off: the original script.', toggle('hinglish', flag('hinglish')))), card('Look', item('Lyrics in full screen', 'Off: only the album, large in the middle.', toggle('lyrics', flag('lyrics'))), pick('words', 'What the sung word, and the mouse in full screen, leave behind.', true), pick('cover', 'Where the album sits in full screen.')),
         card('Timing', item('Lyrics timing', 'If the light is behind the singer, move this to the right.', el('div', { className: 'rooms-sync' }, 'Later', sync, 'Earlier', said), true))],
-      Extras: ['M7 1h2v6h6v2H9v6H7V9H1V7h6z', card('Extras', item('Opaline lyrics in the sidebar', 'Our font, effect and Hinglish there. Off: the lyrics of Spotify or Spicy Lyrics.', toggle('npv', flag('npv'))), item('Glowing sidebar', 'Our moving background in the song panel on the right.', toggle('side', flag('side'))), item('Walkthrough', 'What everything does, in five short steps.', el('div', { className: 'rooms-row' }, el('button', { type: 'button', textContent: 'Show again', onclick(e) { togglePopup(e); showTour(); } }))))]
+      Extras: ['M7 1h2v6h6v2H9v6H7V9H1V7h6z', card('Extras', item('Room Alone lyrics in the sidebar', 'Our font, effect and Hinglish there. Off: the lyrics of Spotify or Spicy Lyrics.', toggle('npv', flag('npv'))), item('Glowing sidebar', 'Our moving background in the song panel on the right.', toggle('side', flag('side'))), item('Lyrics on the taskbar', 'The album and three lines on a pane of glass, always in sight. Needs the small program from the folder “taskbar” on GitHub.', toggle('strip', stripOn())), item('Place on the taskbar', 'Press Move, drag the lyrics to where you want them, then press Fix it here.', el('div', { className: 'rooms-row' }, moveButton, el('button', { type: 'button', textContent: 'Back to the left', onclick() { moving(false); post('/home', {}).catch(stripMissing); } }))), item('Progress line on the taskbar', 'The thin line that shows how much of the song has played.', toggle('stripline', flag('stripline'))), item('Walkthrough', 'Every window and every setting, shown on the real thing.', el('div', { className: 'rooms-row' }, el('button', { type: 'button', textContent: 'Show again', onclick(e) { e.stopPropagation(); showTour(); } }))))]
     };
-    const box = el('div', { className: 'rooms-settings' }), tabs = el('div', { className: 'rooms-tabs', role: 'tablist' }, el('small', { textContent: 'Opaline' }), el('h2', { textContent: 'Settings' }));
+    const box = el('div', { className: 'rooms-settings' }), tabs = el('div', { className: 'rooms-tabs', role: 'tablist' }, logo(), el('h2', { textContent: 'Settings' }));
     const body = el('div', { className: 'rooms-body' }), title = el('h2');
     const open = name => {
       settings.tab = title.textContent = name;
@@ -1998,10 +2299,12 @@ void main(){
     }
     box.append(tabs, el('div', { className: 'rooms-main' }, el('header', {}, title,
       iconButton('Hover to see the app', 'M8 3c3.600 0 6.200 2.400 7.500 5-1.300 2.600-3.900 5-7.500 5S1.800 10.600.5 8C1.800 5.400 4.400 3 8 3zm0 1.800a3.200 3.200 0 1 0 0 6.400 3.200 3.200 0 0 0 0-6.400zm0 1.700a1.500 1.500 0 1 1 0 3 1.500 1.500 0 0 1 0-3z', () => {}, 'rooms-peek'), iconButton('Close', CROSS, togglePopup)), body));
+    settings.open = open;
     open(pages[settings.tab] ? settings.tab : 'Style');
     return box;
   }
 
+  const CENTRE = 'M1 2h3v12H1zM12 2h3v12h-3zM5.500 4h5v1.700h-5zM5.500 7.200h5v1.700h-5zM5.500 10.400h3.500v1.700h-3.500z', CORNERS = 'M1 1h5v2H3v3H1zM10 1h5v5h-2V3h-3zM1 10h2v3h3v2H1zM13 10h2v5h-5v-2h3z';
   const CROSS = 'M2.5 1.1 8 6.6l5.5-5.5 1.4 1.4L9.4 8l5.5 5.5-1.4 1.4L8 9.4l-5.5 5.5-1.4-1.4L6.6 8 1.1 2.5z';
   let popup = null;
   function togglePopup(e) {
@@ -2015,33 +2318,81 @@ void main(){
     markPressed();
   }
 
-  /* A new install is shown round once; Extras has a button to see it again. */
+  /* A new install is shown round once; Extras has a button to see it again. Every step opens the
+     real window and points at the real control, which works while it is shown.
+     [title, where to go: a settings tab, 'page', 'full' or nothing, the thing itself, lines] */
+  const setting = name => () => popup && popup.querySelector(`[data-item="${name}"]`), inPlayer = what => () => player && player.node.querySelector(what);
   const STEPS = [
-    ['Welcome to Opaline', null, ['Spotify now takes its colours from the album that is playing.', 'Everything starts on Surprise me: a new style, font and lyrics effect with every song.', 'Keep what you like: choose it once in Settings and it stays.']],
-    ['Settings', () => styleButton, ['This button opens them: style, colours, mood, speed, font and lyrics.', 'Rest the mouse on an option to see it on the whole app; click to keep it.', 'Shift + B: next style. Shift + F: next font.', 'Style “Off” and font “Spotify” bring the normal look back.']],
-    ['Full screen', () => barButtons.querySelector('.rooms-open:not([aria-label])'), ['This button opens the album and its lyrics over the whole screen.', 'Move the mouse to see the controls on the album; scroll over it for the volume.', 'Click a line of the lyrics to jump to it. Esc closes.']],
-    ['Lyrics', () => pageButton, ['Lyrics opens them in the normal window. They are in the song panel on the right as well.', 'Hindi, Punjabi and other scripts are written in English letters. Settings, Lyrics switches back.', 'Too early or late? Move Lyrics timing in the same place.', 'Songs without lyrics on Spotify are looked up at LRCLIB; some scripts are spelled by Google Translate.']],
-    ['Moods', () => styleButton, ['Snow, rain, petals, leaves and more, if you want them: Settings, Mood.', 'In full screen they gather on the album. Sweep them off with the mouse.', 'Pausing the song slows everything down, to spare your computer.']]
+    ['Welcome to Room Alone', '', null, ['Spotify now takes its colours from the album that is playing.', 'Everything starts on Surprise me, so each song looks different. The mood follows the season.', 'This tour opens every window. Try things as you go: they really change.']],
+    ['Settings', '', () => styleButton, ['This button opens the settings, from anywhere in Spotify.']],
+    ['Style', 'Style', setting('Style'), ['What the window is made of: fluted glass, velvet, vinyl and 16 more.', 'Rest the mouse on one to see it, click to keep it. Surprise me picks another with every song.', 'With Fluted glass you can also choose which way its ribs run.']],
+    ['Colour from the album', 'Style', setting('Palette'), ['Classic: one colour in soft shades. True album: the picture\'s own colours. Premium: a rich designer\'s set.', 'The dots show what each makes of the album you are playing.']],
+    ['Strength', 'Style', setting('Strength'), ['Too dark or too bright? Deep, Balanced or Vivid. Below it: what the buttons are made of.']],
+    ['Mood', 'Mood', setting('Mood'), ['Sun, snow, rain, leaves, hearts or Christmas over the whole window. None switches it off.', 'By the season chooses for you as the months change.']],
+    ['Mood and colour', 'Mood', setting('Blend mood into colours'), ['On: the mood tints the album\'s colours a little. Off: it only falls.', 'Follow the song makes it gentle in quiet songs and quicker in loud ones.']],
+    ['Movement', 'Motion', setting('Visibility'), ['How clearly the background shows, and under it how fast it moves.']],
+    ['Power', 'Motion', setting('Power'), ['Laptop hot or slow? Choose Light. Strong graphics card? Boost is smoother and sharper.']],
+    ['Easy on your computer', 'Motion', setting('Rest when nobody is watching'), ['All animation stops while Spotify is minimised or you use another program, and slows down when you pause.', 'With two screens it goes on, because you may still see it.']],
+    ['Font', 'Font', setting('Font'), ['One font for titles and lyrics together. Shift + F: next font. “Spotify” is the normal one.']],
+    ['Hinglish', 'Lyrics', setting('Hinglish lyrics'), ['Hindi, Punjabi and other scripts in English letters, to sing along. Off: the original script.']],
+    ['Lyrics effect', 'Lyrics', setting('Lyrics effect'), ['What the word being sung leaves behind: sparkles, a comet, petals and more. The mouse does the same in full screen.']],
+    ['Lyrics timing', 'Lyrics', setting('Lyrics timing'), ['If the words light up too late, move this towards Earlier.']],
+    ['Song panel on the right', 'Extras', setting('Room Alone lyrics in the sidebar'), ['Our lyrics and glow in the right bar, each with its own switch. This tour is here too, to see again.']],
+    ['Lyrics in the centre', 'page', () => pageButton, ['The Lyrics button puts them in place of the page; press it again to go back.', 'Click a line to jump to it.', 'Songs without lyrics on Spotify are looked up at LRCLIB; some scripts are spelled by Google Translate.']],
+    ['Lyrics on the right', '', () => side && side.node.offsetHeight ? side.node.querySelector('.where') : null, ['The same lyrics beside your music. These two buttons move them to the centre or to full screen.']],
+    ['Full screen', '', () => barButtons.querySelector('.rooms-open:not([aria-label])'), ['This button opens the album and its lyrics over the whole screen. Next: let\'s go in.']],
+    ['Inside full screen', 'full', inPlayer('.over .tune'), ['Move the mouse and the controls appear on the album; leave it and they go.', 'From left: lyrics on or off, next songs, album on the other side, settings, close.']],
+    ['Play and volume', 'full', inPlayer('.controls'), ['Shuffle, previous, play, next, repeat. Scroll the wheel over the album for the volume.', 'Snow, petals and leaves gather on the album: sweep them off with the mouse. Esc closes.']],
+    ['Pop-out player', '', () => popButton, ['The album and three lines of lyrics in a small window that stays on top while you do other things.', 'Move the mouse over it for the buttons. Drag it anywhere to move it.']],
+    ['That is all', '', () => styleButton, ['Shift + B: next style. Shift + F: next font.', 'Style “Off” and font “Spotify” bring the normal look back.', 'See this again in Settings, Extras.']]
   ];
   let tour = null;
-  function endTour() {
+  function endTour(done = true) {
     localStorage.setItem('rooms:tour', 'seen');
     document.querySelectorAll('.rooms-here').forEach(e => e.classList.remove('rooms-here'));
     if (tour) tour.remove();
     tour = null;
+    if (done) stage('');
   }
-  function showTour(n = 0) {
-    endTour();
-    const [title, where, lines] = STEPS[n], last = n === STEPS.length - 1;
+  /* Opens what a step is about, and closes what it is not. */
+  function stage(where) {
+    const view = !player ? '' : player.page ? 'page' : 'full', tab = /^[A-Z]/.test(where);
+    if (popup && !tab) togglePopup();
+    if (view && view !== where) closePlayer();
+    if (tab) { if (!popup) togglePopup(); settings.open(where); }
+    else if (where && view !== where) openPlayer(null, where === 'page');
+  }
+  function showTour(n = 0, way = 1) {
+    endTour(false);
+    const [title, where, what, lines] = STEPS[n], last = n === STEPS.length - 1;
+    stage(where);
+    const target = what && what();
+    if (what && !target) return showTour(n + way, way);       // not on this screen, such as lyrics on the right without a song panel
     const button = (textContent, onclick, main = false) => { const b = el('button', { type: 'button', textContent, onclick }); b.setAttribute('aria-pressed', String(main)); return b; };
-    const next = button(last ? 'Start listening' : 'Next', () => (last ? endTour() : showTour(n + 1)), true);
-    tour = el('div', { id: 'rooms-tour' }, el('small', { textContent: `${n + 1} of ${STEPS.length}` }), el('h2', { textContent: title }),
+    const next = button(last ? 'Start listening' : 'Next', () => (last ? endTour() : showTour(n + 1)), true), done = el('i');
+    done.style.width = (n + 1) / STEPS.length * 100 + '%';
+    tour = el('div', { id: 'rooms-tour', onclick: e => e.stopPropagation() }, el('small', { textContent: `${n + 1} of ${STEPS.length}` }), el('div', { className: 'done' }, done), n ? '' : logo(), el('h2', { textContent: title }),
       el('ul', {}, ...lines.map(textContent => el('li', { textContent }))),
-      el('div', { className: 'rooms-row' }, last ? el('span') : button('Skip', endTour), ...(n ? [button('Back', () => showTour(n - 1))] : []), next));
+      el('div', { className: 'rooms-row' }, last ? el('span') : button('Skip', () => endTour()), ...(n ? [button('Back', () => showTour(n - 1, -1))] : []), next));
     tour.setAttribute('role', 'dialog');
-    tour.setAttribute('aria-label', 'Opaline walkthrough');
+    tour.setAttribute('aria-label', 'Room Alone walkthrough');
+    /* Beside the thing it speaks of: the first side with room, or else where it covers least. */
+    const mine = tour;
+    tour.place = () => {
+      const W = innerWidth, H = innerHeight, w = mine.offsetWidth, h = mine.offsetHeight, into = (v, size, all) => Math.max(12, Math.min(all - size - 12, v));
+      let [x, y] = [(W - w) / 2, (H - h) / 2];
+      if (target) {
+        const t = target.getBoundingClientRect(), midX = t.left + (t.width - w) / 2, midY = t.top + (t.height - h) / 2;
+        const over = ([a, b]) => Math.max(0, Math.min(a + w, t.right + 8) - Math.max(a, t.left - 8)) * Math.max(0, Math.min(b + h, t.bottom + 8) - Math.max(b, t.top - 8));
+        [x, y] = [[midX, t.bottom + 18], [midX, t.top - h - 18], [t.right + 18, midY], [t.left - w - 18, midY], [midX, H], [midX, 0]].map(([a, b]) => [into(a, w, W), into(b, h, H)]).reduce((a, b) => (over(b) < over(a) ? b : a));
+      }
+      mine.style.left = x + 'px';
+      mine.style.top = y + 'px';
+    };
     document.body.append(tour);
-    if (where) where().classList.add('rooms-here');
+    if (target) { target.classList.add('rooms-here'); if (popup && popup.contains(target)) target.scrollIntoView({ block: 'center' }); else if (side && side.node.contains(target)) target.scrollIntoView({ block: 'nearest' }); }
+    tour.place();
+    setTimeout(() => { if (tour === mine) mine.place(); }, 450);       // once the window has its new size
     next.focus({ preventScroll: true });
     localStorage.setItem('rooms:tour', 'new');            // until it is finished or skipped
   }
@@ -2229,9 +2580,44 @@ void main(){
   /* Script and display faces are unreadable in capitals. */
   const calmCase = text => (text.length > 3 && text === text.toUpperCase() && text !== text.toLowerCase() ? text[0] + text.slice(1).toLowerCase().replace(/\bi\b/g, 'I') : text);
 
+  const togglePage = () => (player ? closePlayer() : openPlayer(null, true));
   const full = () => !!player && !player.page;          // our full screen, not the lyrics page
   const fill = bar => bar.style.setProperty('--v', bar.value / (bar.max || 1) * 100 + '%');
   const quotes = text => text.replace(/(^|[\s(\[])"/g, '$1“').replace(/"/g, '”').replace(/(^|[\s(\[“])'(?=\S)(?!(?:cause|til|em|bout|round|cuz|n)\b|\d)/gi, '$1‘').replace(/['`´]/g, '’').replace(/\.{3}/g, '…');
+  /* What the full screen and the pop-out have in common: the song bar, repeat and the volume. */
+  function addKnobs(ui) {
+    ui.seek.onchange = () => { Spicetify.Player.seek(Number(ui.seek.value)); ui.dragging = false; };
+    ui.seek.oninput = () => { ui.dragging = true; ui.now.textContent = clock(ui.seek.value); fill(ui.seek); };
+    ui.repeat = iconButton('Repeat', 'M4 3h7V.8L15 4l-4 3.2V5H4a2 2 0 0 0-2 2v1H0V7a4 4 0 0 1 4-4zM12 13H5v2.2L1 12l4-3.2V11h7a2 2 0 0 0 2-2V8h2v1a4 4 0 0 1-4 4z', () => { Spicetify.Player.toggleRepeat(); setTimeout(() => showState(ui), 150); });
+    ui.volume = el('input', { type: 'range', min: 0, max: 100, ariaLabel: 'Volume' });
+    ui.volume.oninput = () => { ui.turning = Date.now(); fill(ui.volume); Spicetify.Player.setVolume(ui.volume.value / 100); };
+    ui.loudness = el('div', { className: 'loud' }, ui.volume, iconButton('Mute', 'M8 1v14L3.8 11H1V5h2.8zM10 4.6a4 4 0 0 1 0 6.8zM10 1.2a7 7 0 0 1 0 13.6v-1.9a5.2 5.2 0 0 0 0-9.8z', () => {
+            const now = Spicetify.Player.getVolume();
+            if (now) ui.loud = now;
+            Spicetify.Player.setVolume(now ? 0 : ui.loud || 0.5);
+            setTimeout(() => showState(ui), 150);
+          }));
+  }
+  /* Scrolling over the cover turns the volume. */
+  function wheelVolume(ui) {
+    ui.art.addEventListener('wheel', e => {
+      e.preventDefault();
+      ui.volume.value = Number(ui.volume.value) - Math.sign(e.deltaY) * 4;
+      ui.volume.oninput();
+    }, { passive: false });
+  }
+
+  /* What both can do besides playing. words: the name of the switch for its lyrics. */
+  function extras(its, words) {
+    const hush = iconButton('Show or hide the lyrics', 'M1 2h14v9H8l-4 3.500V11H1zM4 4.800v1.400h8V4.800zM4 7.300v1.400h5V7.300z', () => setFlag(words, !flag(words)));
+    hush.dataset.flag = words;
+    hush.setAttribute('aria-pressed', String(flag(words)));
+    return { hush, next: el('div', { className: 'next' }),
+      shuffle: iconButton('Shuffle', 'M11 .8 15 4l-4 3.2V5H9.9L4.6 12.2H1v-2h2.6L8.9 3H11zM1 3.8h3.6l1.7 2.3-1.2 1.7L3.6 5.8H1zM11 8.8l4 3.2-4 3.2V13H8.9l-1.8-2.4 1.2-1.7L9.9 11H11z', () => { Spicetify.Player.toggleShuffle(); setTimeout(() => showState(its()), 150); }),
+      list: iconButton('Next songs', 'M1 2h14v2H1zM1 7h14v2H1zM1 12h9v2H1z', () => { its().node.classList.toggle('queue'); its().coming = null; showState(its()); }),
+      swap: iconButton('Album on the other side', 'M5 1.5 1 5l4 3.5V6h8V4H5zM11 7.5V10H3v2h8v2.5l4-3.5z', () => setChoice('cover', choice('cover') === 'left' ? 'right' : 'left')) };
+  }
+
   /* page: only the lyrics, in the middle of the normal window. */
   function openPlayer(e, page = false) {
     if (player && player.page && !page) closePlayer();
@@ -2242,54 +2628,36 @@ void main(){
       seek: el('input', { type: 'range', min: 0, ariaLabel: 'Position in song' }),
       now: el('span'), total: el('span'), words: el('div', { className: 'words' }),
       play: iconButton('Play or pause', PLAY, () => Spicetify.Player.togglePlay(), 'play'), 
-      shuffle: iconButton('Shuffle', 'M11 .8 15 4l-4 3.2V5H9.9L4.6 12.2H1v-2h2.6L8.9 3H11zM1 3.8h3.6l1.7 2.3-1.2 1.7L3.6 5.8H1zM11 8.8l4 3.2-4 3.2V13H8.9l-1.8-2.4 1.2-1.7L9.9 11H11z', () => { Spicetify.Player.toggleShuffle(); setTimeout(() => showState(ui), 150); }),
-      repeat: iconButton('Repeat', 'M4 3h7V.8L15 4l-4 3.2V5H4a2 2 0 0 0-2 2v1H0V7a4 4 0 0 1 4-4zM12 13H5v2.2L1 12l4-3.2V11h7a2 2 0 0 0 2-2V8h2v1a4 4 0 0 1-4 4z', () => { Spicetify.Player.toggleRepeat(); setTimeout(() => showState(ui), 150); }),
-      volume: el('input', { type: 'range', min: 0, max: 100, ariaLabel: 'Volume' }), next: el('div', { className: 'next' }),
+      ...extras(() => ui, 'lyrics'),
       script: iconButton('Hinglish or the original script', '', () => setFlag('hinglish', !flag('hinglish')), 'script'),
-      hush: iconButton('Show or hide the lyrics', 'M1 2h14v9H8l-4 3.500V11H1zM4 4.800v1.400h8V4.800zM4 7.300v1.400h5V7.300z', () => setFlag('lyrics', !flag('lyrics'))),
-      list: iconButton('Next songs', 'M1 2h14v2H1zM1 7h14v2H1zM1 12h9v2H1z', () => { ui.node.classList.toggle('queue'); ui.coming = null; showState(ui); }),
       lines: [], active: -1, stars: [], sparks: el('canvas', { className: 'sparks' })
     };
-    ui.seek.onchange = () => { Spicetify.Player.seek(Number(ui.seek.value)); ui.dragging = false; };
-    ui.seek.oninput = () => { ui.dragging = true; ui.now.textContent = clock(ui.seek.value); fill(ui.seek); };
+    addKnobs(ui);
     ui.node = el('div', { id: 'rooms-player' },
       el('div', { className: 'side' },
         ui.art = el('div', { className: 'art' }, ui.cover, el('div', { className: 'over' },
           el('div', { className: 'tune' }, ui.script, ui.hush, ui.list,
-            iconButton('Album on the other side', 'M5 1.5 1 5l4 3.5V6h8V4H5zM11 7.5V10H3v2h8v2.5l4-3.5z', () => setChoice('cover', choice('cover') === 'left' ? 'right' : 'left')),
+            ui.swap,
             iconButton('Style and font', 'M1 3h7.2a2.5 2.5 0 0 1 4.6 0H15v2h-2.2a2.5 2.5 0 0 1-4.6 0H1zM1 11h2.2a2.5 2.5 0 0 1 4.6 0H15v2H7.8a2.5 2.5 0 0 1-4.6 0H1z', togglePopup),
             iconButton('Close', CROSS, closePlayer, 'close')),
-          el('div', { className: 'loud' }, ui.volume, iconButton('Mute', 'M8 1v14L3.8 11H1V5h2.8zM10 4.6a4 4 0 0 1 0 6.8zM10 1.2a7 7 0 0 1 0 13.6v-1.9a5.2 5.2 0 0 0 0-9.8z', () => {
-            const now = Spicetify.Player.getVolume();
-            if (now) ui.loud = now;
-            Spicetify.Player.setVolume(now ? 0 : ui.loud || 0.5);
-            setTimeout(() => showState(ui), 150);
-          })),
+          ui.loudness,
           el('div', { className: 'controls' }, ui.shuffle,
             iconButton('Previous', 'M3 1h2v6L13.5 1.5v13L5 9v6H3z', () => Spicetify.Player.back()), ui.play,
             iconButton('Next', 'M13 1h-2v6L2.5 1.5v13L11 9v6h2z', () => Spicetify.Player.next()), ui.repeat))),
         el('div', { className: 'times' }, ui.now, ui.seek, ui.total), ui.title, ui.artist),
       ui.words, ui.next, ui.sparks);
+    wheelVolume(ui);
     ui.page = page;
     ui.script.hidden = true;
-    ui.hush.dataset.flag = 'lyrics';
-    ui.hush.setAttribute('aria-pressed', String(flag('lyrics')));
     if (page) { ui.node.append(ui.script); return openPage(ui); }
     // The controls and the pointer show while the mouse moves, and go two seconds after.
     const wake = ui.wake = () => {
       root.removeAttribute('data-rooms-idle');
       clearTimeout(ui.sleep);
-      ui.sleep = setTimeout(() => { if (popup) wake(); else root.setAttribute('data-rooms-idle', ''); }, 2200);
+      ui.sleep = setTimeout(() => { if (popup || tour) wake(); else root.setAttribute('data-rooms-idle', ''); }, 2200);
     };
     for (const kind of ['pointermove', 'pointerdown', 'wheel']) ui.node.addEventListener(kind, wake, { passive: true });
     wake();
-    // Scrolling over the cover turns the volume.
-    ui.art.addEventListener('wheel', e => {
-      e.preventDefault();
-      ui.volume.value = Number(ui.volume.value) - Math.sign(e.deltaY) * 4;
-      ui.volume.oninput();
-    }, { passive: false });
-    ui.volume.oninput = () => { ui.turning = Date.now(); fill(ui.volume); Spicetify.Player.setVolume(ui.volume.value / 100); };
     // How far the mouse has travelled decides how much of the effect it leaves behind.
     ui.node.addEventListener('pointermove', e => {
       if (ui.mouse) ui.walked = (ui.walked || 0) + Math.hypot(e.clientX - ui.mouse.x, e.clientY - ui.mouse.y);
@@ -2305,12 +2673,11 @@ void main(){
   /* Shuffle, repeat, volume and the next songs, as Spotify has them now. */
   function showState(ui) {
     const P = Spicetify.Player, repeat = P.getRepeat(), open = ui.node.classList.contains('queue');
-    ui.shuffle.setAttribute('aria-pressed', String(!!P.getShuffle()));
     ui.repeat.setAttribute('aria-pressed', String(repeat > 0));
     ui.repeat.toggleAttribute('data-one', repeat === 2);
     ui.repeat.title = ['Repeat is off', 'Repeating all', 'Repeating this song'][repeat] || 'Repeat';
-    ui.list.setAttribute('aria-pressed', String(open));
     if (Date.now() - (ui.turning || 0) > 1500) { ui.volume.value = Math.round(P.getVolume() * 100); fill(ui.volume); }
+    if (ui.shuffle) { ui.shuffle.setAttribute('aria-pressed', String(!!P.getShuffle())); ui.list.setAttribute('aria-pressed', String(open)); }
     if (!open) return;
     const songs = ((Spicetify.Queue && Spicetify.Queue.nextTracks) || []).filter(t => t.contextTrack && /^spotify:(track|episode|local):/.test(t.contextTrack.uri)).slice(0, 30);
     const coming = songs.map(t => t.contextTrack.uri).join();
@@ -2347,9 +2714,7 @@ void main(){
     player = ui;
     document.body.append(ui.node);
     pageButton.setAttribute('aria-pressed', String(ui.page));
-    // 60 a second is plenty, also on faster screens.
-    let last = 0;
-    ui.frame = requestAnimationFrame(function loop(now) { ui.frame = requestAnimationFrame(loop); if (now - last > 14) { last = now; tick(ui); } });
+    ui.halt = animate(() => tick(ui), 'words');
     showSong();
     refresh();
   }
@@ -2360,7 +2725,7 @@ void main(){
     if (typeof player.leave === 'function') player.leave();
     pageButton.setAttribute('aria-pressed', 'false');
     delete root.dataset.roomsPage;
-    cancelAnimationFrame(player.frame);
+    player.halt();
     clearTimeout(player.sleep);
     root.removeAttribute('data-rooms-idle');
     player.node.remove();
@@ -2371,10 +2736,12 @@ void main(){
   }
 
   const bare = ui => {
-    const none = ui.node.classList.toggle('no-lyrics', !(ui.found && ui.found.lines.length) || (ui === player && !ui.page && !flag('lyrics')));
+    const none = ui.node.classList.toggle('no-lyrics', !(ui.found && ui.found.lines.length) || (ui === player && !ui.page && !flag('lyrics')) || (ui === mini && !flag('popwords')));
     if (ui.card) ui.card.dataset.roomsCard = none ? '' : 'on';
   };
-  const showSong = () => { for (const ui of [player, side]) if (ui) loadSong(ui); };
+  const places = () => [player, side, mini].filter(Boolean);     // everywhere our lyrics are open
+  const showSong = () => places().forEach(loadSong);
+  const spell = found => { for (const line of found.lines) if (!line.raw) { line.raw = quotes(calmCase(line.text)); line.latin = hinglish(line.raw); } };
   async function loadSong(ui) {
     const item = Spicetify.Player.data && Spicetify.Player.data.item;
     if (ui === player) study();
@@ -2394,10 +2761,10 @@ void main(){
     const url = coverUrl();
     if (url) ui.cover.src = url; else ui.cover.removeAttribute('src');
     const found = await fetchLyrics(item);
-    if ((player !== ui && side !== ui) || ui.uri !== item.uri) return;   // closed or skipped while loading
+    if (!places().includes(ui) || ui.uri !== item.uri) return;   // closed or skipped while loading
     ui.words.classList.toggle('plain', !found.synced);
     ui.words.scrollTop = 0;
-    for (const line of found.lines) if (!line.raw) { line.raw = quotes(calmCase(line.text)); line.latin = hinglish(line.raw); }
+    spell(found);
     ui.found = found;
     bare(ui);
     drawLyrics(ui);
@@ -2445,7 +2812,38 @@ void main(){
     turn();
     study();
     if (side) side.playing = on;
-    if (player && player.playing !== on) player.play.innerHTML = icon((player.playing = on) ? PAUSE : PLAY);
+    for (const ui of [player, mini]) if (ui && ui.playing !== on) ui.play.innerHTML = icon((ui.playing = on) ? PAUSE : PLAY);
+  }
+
+  /* The pop-out always shows three lines: the sung one and its neighbours, or the first or last three of the song.
+     A neighbour keeps to one row; the sung one may take two, in smaller letters if it needs more. */
+  function arrange(ui) {
+    const rows = [...ui.words.children], mid = Math.max(0, ui.active), on = rows[mid], high = ui.words.clientHeight;
+    ui.laid = rows[0];
+    if (!on || ui.words.classList.contains('plain')) return;
+    on.style.fontSize = '';
+    // The text keeps its size; only a line that alone is taller than the window gives way.
+    for (let size = parseFloat(ui.window.getComputedStyle(on).fontSize); high && on.offsetHeight > high && size > 9;) on.style.fontSize = (size *= 0.92) + 'px';
+    const gap = 7, place = { [mid]: 0 };
+    for (const way of [-1, 1]) for (let i = mid + way, edge = on.offsetHeight / 2 + gap; rows[i]; i += way) {
+      const tall = rows[i].offsetHeight;
+      if (edge + tall > high / 2) break;
+      place[i] = way * (edge + tall / 2);
+      edge += tall + gap;
+    }
+    rows.forEach((row, i) => {
+      const near = i in place;
+      if (row.classList.contains('near') !== near) row.classList.toggle('near', near);
+      row.style.setProperty('--far', Math.abs(i - mid));
+      row.style.transform = `translateY(calc(-50% + ${Math.round(near ? place[i] : (i < mid ? -1 : 1) * high)}px))`;
+    });
+  }
+
+  /* The sung line in its place, a little above the middle. */
+  function centre(ui, behavior = 'auto') {
+    if (ui === mini) return arrange(ui);
+    const row = ui.words.children[ui.active], tall = ui.words.clientHeight;
+    if (row) ui.words.scrollTo({ top: row.offsetTop - (row.offsetParent === ui.words ? 0 : ui.words.offsetTop) - tall * 0.4, behavior });
   }
 
   function tick(ui) {
@@ -2459,7 +2857,7 @@ void main(){
       fill(ui.seek);
       ui.now.textContent = clock(Spicetify.Player.getProgress());
       ui.total.textContent = clock(total);
-      try { showState(ui); } catch (_) { /* Spotify is still starting */ }
+      if (ui.repeat) try { showState(ui); } catch (_) { /* Spotify is still starting */ }
     }
     let active = -1;
     while (active + 1 < ui.lines.length && ui.lines[active + 1].at <= at) active++;
@@ -2469,34 +2867,206 @@ void main(){
       ui.active = active;
       if (rows[active]) {
         rows[active].classList.add('on');
-        ui.words.scrollTo({ top: rows[active].offsetTop - ui.words.offsetTop - ui.words.clientHeight * 0.4, behavior: 'smooth' });
+        centre(ui, 'smooth');
       }
     }
+    if (ui === mini && ui.laid !== rows[0]) arrange(ui);
     sparkle(ui, rows[active] && !/queue|no-lyrics/.test(ui.node.className) ? sing(rows[active], at) : null);
   }
 
   /* The Now Playing sidebar: our lyrics take the place of Spotify's inside its own card. */
   let side = null;
+  /* The next song right under the lyrics. Only the drawing order changes; the nodes stay where Spotify put them. */
+  function orderSide() {
+    let next = document.querySelector('[data-rooms-area="right-sidebar"] .main-nowPlayingView-queue');
+    const song = next && document.querySelector('[data-rooms-area="right-sidebar"] .main-nowPlayingView-contextItemInfo');
+    if (!song) return;
+    while (next.parentElement && !next.parentElement.contains(song)) next = next.parentElement;
+    const line = next.parentElement;
+    if (!line) return;
+    line.dataset.roomsOrder = '';
+    const holds = e => e.matches(LYRICS) || !!e.querySelector(LYRICS), set = (e, at) => { if (e.dataset.roomsAt !== at) e.dataset.roomsAt = at; };
+    for (const e of line.children) {
+      const loose = !e.contains(song) && !e.matches(LYRICS) && holds(e) && e.children.length > 1;
+      e.toggleAttribute('data-rooms-loose', loose);
+      if (loose) for (const inner of e.children) set(inner, holds(inner) ? '1' : '3');
+      set(e, e === next ? '2' : e.contains(song) || holds(e) ? '1' : '3');
+    }
+  }
+  const LYRICS = '#SpicyLyricsNPVCard, #rooms-npv, [data-testid="lyrics-npv-section"]';
   function mountSide() {
     const on = 'room' in root.dataset && flag('npv'), spicy = on && document.querySelector('#SpicyLyricsNPVCard .CardBody');
     const line = on && !spicy && document.querySelector('[data-rooms-area="right-sidebar"] .lyrics-lyricsContent-text, aside.NowPlayingView .lyrics-lyricsContent-text');
     const card = spicy || line && (line.closest('[data-testid="lyrics-npv-section"]') || line.closest('[style*="--lyrics-color"]'));
     if (side && side.card === card && card.contains(side.node)) return;
-    if (side) { cancelAnimationFrame(side.frame); side.eye.disconnect(); side.node.remove(); side.card.removeAttribute('data-rooms-card'); side = null; }
+    if (side) { side.halt(); side.eye.disconnect(); side.node.remove(); side.card.removeAttribute('data-rooms-card'); side = null; }
     if (!card) return;
     const ui = side = { card, page: false, lines: [], stars: [], active: -1, playing: Spicetify.Player.isPlaying(), title: el('i'), artist: el('i'), cover: el('img'), words: el('div', { className: 'words' }), sparks: el('canvas', { className: 'sparks' }),
       script: iconButton('Hinglish or the original script', '', () => setFlag('hinglish', !flag('hinglish')), 'script') };
-    ui.node = el('div', { id: 'rooms-npv', className: 'no-lyrics' }, ui.words, ui.sparks, ui.script);
+    const fold = iconButton('Fold the lyrics up or down', 'M8 4.500 14 10.500 12.600 12 8 7.400 3.400 12 2 10.500z', () => {
+      const up = ui.node.classList.toggle('folded');
+      localStorage.setItem('rooms:open', up ? 'off' : 'on');
+      fold.setAttribute('aria-expanded', String(!up));
+    }, 'fold');
+    fold.setAttribute('aria-expanded', String(flag('open')));
+    ui.node = el('div', { id: 'rooms-npv', className: 'no-lyrics' }, el('div', { className: 'where' }, el('span', { textContent: 'Lyrics' }),
+      ui.script, iconButton('Lyrics in the centre, or back here', CENTRE, togglePage, 'centre'), iconButton('Lyrics in full screen', CORNERS, openPlayer, 'whole'), fold), ui.words, ui.sparks);
+    ui.node.classList.toggle('folded', !flag('open'));
     card.dataset.roomsCard = '';
-    const theirs = line && [...card.children].find(e => e.contains(line));
-    if (theirs) theirs.dataset.roomsTheirs = '';
     card.append(ui.node);
     ui.eye = new IntersectionObserver(seen => { ui.seen = seen.at(-1).isIntersecting; });
     ui.eye.observe(ui.node);
-    // 30 a second, and nothing while it is out of sight or behind the full screen.
-    let last = 0;
-    ui.frame = requestAnimationFrame(function loop(now) { ui.frame = requestAnimationFrame(loop); if (ui.seen && !full() && now - last > 30) { last = now; tick(ui); } });
+    // Nothing while it is out of sight or the lyrics are open elsewhere in the window.
+    ui.halt = animate(() => { if (ui.seen && !player && flag('open')) tick(ui); }, 'side');
     loadSong(ui);
+  }
+
+  /* The pop-out: a small window that stays above all others, also while Spotify is minimised. It is
+     Chromium's picture-in-picture window, so it has no styles of its own: ours, and the attributes
+     and colours on <html>, are copied in and kept in step. Its background is our canvas, once more. */
+  let mini = null;
+  async function togglePop() {
+    if (mini) return mini.window.close();
+    // It opens in its last place, but always in its normal size; a size given to it lasts until it is closed.
+    const kept = {};
+    let win;
+    try { kept.at = JSON.parse(localStorage.getItem('rooms:pop')).at; } catch (_) { /* as new */ }
+    const SIZES = { words: [500, 210], plain: [240, 284] }, form = () => (flag('popwords') || (mini && mini.node.classList.contains('queue')) ? 'words' : 'plain'), sized = () => kept[form()] || SIZES[form()];
+    let now = form();
+    try { win = await window.documentPictureInPicture.requestWindow({ width: sized()[0], height: sized()[1], preferInitialWindowPlacement: true }); }
+    catch (_) { if (Spicetify.showNotification) Spicetify.showNotification('This Spotify version cannot open the pop-out.', true); return; }
+    try { if (kept.at) win.moveTo(...kept.at); } catch (_) { /* where Windows puts it */ }
+    const keep = () => { if (!win.innerWidth) return; kept[now] = [win.innerWidth, win.innerHeight]; kept.at = [win.screenX, win.screenY]; localStorage.setItem('rooms:pop', JSON.stringify({ at: kept.at })); };
+    /* After a click that shows or hides what is beside the album. */
+    const shape = () => {
+      if (form() === now) return;
+      keep();
+      now = form();
+      const [w, h] = sized();
+      try { win.resizeTo(w + win.outerWidth - win.innerWidth, h + win.outerHeight - win.innerHeight); } catch (_) { /* the layout fits any shape */ }
+    };
+    const doc = win.document, glass = el('canvas', { className: 'glass' }), pen = glass.getContext('2d', { alpha: false }), P = Spicetify.Player;
+    const ui = { window: win, page: false, lines: [], stars: [], active: -1, title: el('h1'), artist: el('p', { className: 'artist' }), cover: el('img', { className: 'cover', alt: '' }), words: el('div', { className: 'words' }), sparks: el('canvas', { className: 'sparks' }), ...extras(() => ui, 'popwords'),
+      seek: el('input', { type: 'range', min: 0, ariaLabel: 'Position in song' }), now: el('span'), total: el('span'), play: iconButton('Play or pause', PLAY, () => P.togglePlay(), 'play'), script: iconButton('Hinglish or the original script', '', () => setFlag('hinglish', !flag('hinglish')), 'script') };
+    addKnobs(ui);
+    /* See-through, and the mouse goes through it to what is behind; the album still feels it, to switch this off again.
+       A page cannot do that to its own window, so the program of the taskbar strip does. */
+    const haunt = async on => {
+      const box = ui.art.getBoundingClientRect(), dx = (win.outerWidth - win.innerWidth) / 2, dy = win.outerHeight - win.innerHeight - dx;
+      try {
+        await post('/ghost', { on, hole: [(box.left + dx) / win.outerWidth, (box.top + dy) / win.outerHeight, (box.right + dx) / win.outerWidth, (box.bottom + dy) / win.outerHeight] });
+        ui.ghost.setAttribute('aria-pressed', String(on));
+      } catch (_) { ui.ghost.setAttribute('aria-pressed', 'false'); if (on) stripMissing(); }
+    };
+    const ghostly = () => ui.ghost.getAttribute('aria-pressed') === 'true';
+    ui.ghost = iconButton('See through it', 'M8 1c2.500 3 5 5.600 5 8.700a5 5 0 0 1-10 0C3 6.600 5.500 4 8 1zm0 2.700C6.200 5.900 4.700 7.800 4.700 9.700A3.300 3.300 0 0 0 8 13z', () => haunt(!ghostly()));
+    ui.ghost.setAttribute('aria-pressed', 'false');
+    ui.node = el('div', { id: 'rooms-mini', className: 'no-lyrics' }, glass, ui.art = el('div', { className: 'art' }, ui.cover, el('div', { className: 'over' },
+      el('div', {}, ui.script, ui.list, ui.swap, ui.ghost, iconButton('Close', CROSS, () => win.close(), 'close')),
+      el('div', { className: 'controls' }, iconButton('Previous', 'M3 1h2v6L13.5 1.5v13L5 9v6H3z', () => P.back()), ui.play, iconButton('Next', 'M13 1h-2v6L2.5 1.5v13L11 9v6h2z', () => P.next())),
+      el('div', {}, ui.shuffle, ui.repeat, ui.hush, ui.loudness))), el('div', { className: 'name' }, ui.title, ui.artist), ui.words, ui.next, ui.sparks);
+    for (const button of [ui.hush, ui.list]) button.addEventListener('click', shape);
+    wheelVolume(ui);
+    win.addEventListener('resize', () => { arrange(ui); if (ghostly()) haunt(true); });
+    /* The whole window is its own handle. Spotify lets a page move this window; where it may not,
+       Windows does it, and then only the album and the buttons feel the mouse. */
+    let held = null, moved = false;
+    ui.node.addEventListener('pointerdown', e => {
+      moved = false;
+      if (e.button || e.target.closest('button, input, .next, .words.plain') || ghostly()) return;       // see-through, it also stays where it is
+      held = { x: e.screenX, y: e.screenY, left: win.screenX, top: win.screenY };
+      ui.node.setPointerCapture(e.pointerId);
+    });
+    ui.node.addEventListener('pointermove', e => {
+      if (!held) return;
+      const x = e.screenX - held.x, y = e.screenY - held.y;
+      if (!moved && Math.hypot(x, y) < 5) return;
+      moved = true;
+      ui.node.classList.add('dragged');
+      try { win.moveTo(held.left + x, held.top + y); } catch (_) { /* seen when it is let go */ }
+    });
+    for (const kind of ['pointerup', 'pointercancel']) ui.node.addEventListener(kind, e => {
+      if (held && moved && Math.hypot(e.screenX - held.x, e.screenY - held.y) > 30 && win.screenX === held.left && win.screenY === held.top) ui.node.dataset.native = '';
+      held = null;
+      ui.node.classList.remove('dragged');
+    });
+    ui.node.addEventListener('click', e => { if (moved) { e.stopPropagation(); e.preventDefault(); } moved = false; }, true);      // a drag that began on a line does not jump to it
+    // Flow draws the moving background once more in this window's own shape. Its rows come from the bottom up; the style sheet turns them over.
+    ui.size = () => { const sharp = win.devicePixelRatio || 1; return [win.innerWidth * sharp, win.innerHeight * sharp]; };
+    ui.show = (w, h, bytes) => {
+      if (glass.width !== w || glass.height !== h) { glass.width = w; glass.height = h; }
+      pen.putImageData(new ImageData(new Uint8ClampedArray(bytes.buffer), w, h), 0, 0);
+    };
+    const mirror = () => { for (const a of [...root.attributes]) if (/^(style|data-room.*|dir)$/.test(a.name) && a.name !== 'data-rooms-nap') doc.documentElement.setAttribute(a.name, a.value); for (const a of [...doc.documentElement.attributes]) if (/^data-room/.test(a.name) && a.name !== 'data-rooms-mini' && !root.hasAttribute(a.name)) doc.documentElement.removeAttribute(a.name); };
+    const sheets = () => { for (const e of document.head.querySelectorAll('style[id^="rooms-"]')) if (!doc.getElementById(e.id)) doc.head.append(doc.importNode(e, true)); };
+    const looks = new MutationObserver(mirror), more = new MutationObserver(sheets);
+    looks.observe(root, { attributes: true });
+    more.observe(document.head, { childList: true });
+    doc.title = 'Room Alone';
+    doc.documentElement.setAttribute('data-rooms-mini', '');
+    mirror();
+    sheets();
+    for (const [family, source, sizes] of ownFonts) try { const face = new win.FontFace(family, source, sizes); doc.fonts.add(face); } catch (_) { /* the next family in the list */ }
+    doc.body.append(ui.node);
+    mini = ui;
+    ui.halt = animate(() => tick(ui), 'side', true);
+    popButton.setAttribute('aria-pressed', 'true');
+    win.addEventListener('pointermove', touch, { passive: true });
+    const keeping = setInterval(keep, 1000);
+    win.addEventListener('pagehide', () => { clearInterval(keeping); if (ghostly()) post('/ghost', { on: false }).catch(() => {}); ui.halt(); looks.disconnect(); more.disconnect(); mini = null; popButton.setAttribute('aria-pressed', 'false'); rest(); });
+    loadSong(ui);
+    showPlaying();
+    rest();
+  }
+
+  /* The taskbar strip (taskbar/strip.pyw) is a small program of its own, because a page cannot draw on the taskbar.
+     It is told once a second what is playing, asks for the lyrics and cover of a new song, and sends back
+     which of its buttons was pressed. Off unless switched on in Settings, Extras. */
+  const STRIP = 'http://127.0.0.1:7895', stripOn = () => localStorage.getItem('rooms:strip') === 'on';
+  const post = async (path, body) => (await fetch(STRIP + path, { method: 'POST', body: JSON.stringify(body) })).json();
+  let stripBusy = false, stripListens = false, stripMoves = false;
+  const stripMissing = () => Spicetify.showNotification && Spicetify.showNotification('The taskbar strip is not running yet: start taskbar/strip.pyw.', true);
+  async function tellStrip(switched) {
+    const P = Spicetify.Player, item = P.data && P.data.item;
+    if (!stripOn()) { if (switched) post('/off', {}).catch(() => {}); return; }
+    if (!item) return;
+    const key = item.uri + (flag('hinglish') ? '' : ':own'), names = [quotes(calmCase((item.metadata || {}).title || item.name || '')), (item.artists && item.artists.map(a => a.name).join(', ')) || (item.metadata || {}).artist_name || ''];
+    const pen = tellStrip.pen || (tellStrip.pen = document.createElement('canvas').getContext('2d'));
+    const colours = ['--lux-ground', '--lux-cream', '--lux-metal-high'].map(name => { pen.fillStyle = '#888'; pen.fillStyle = root.style.getPropertyValue(name); return pen.fillStyle; });
+    try {
+      const { need, side: size } = await post('/now', { key, colours, move: stripMoves, line: flag('stripline'), name: flag('hinglish') ? hinglish(names[0]) : names[0], artist: names[1], playing: P.isPlaying(), at: P.getProgress() + syncOffset(), total: P.getDuration() });
+      if (!stripListens) stripPresses();
+      if (!need || stripBusy) return;
+      stripBusy = true;
+      try {
+        const [found, cover] = await Promise.all([fetchLyrics(item), stripCover(size)]);
+        spell(found);
+        await post('/song', { key, cover, lines: found.synced ? found.lines.map(l => ({ at: l.at, text: flag('hinglish') ? l.latin : l.raw })) : [] });
+      } finally { stripBusy = false; }
+    } catch (_) { if (switched) stripMissing(); }
+  }
+  async function stripPresses() {
+    stripListens = true;
+    try {
+      while (stripOn()) {
+        const what = (await (await fetch(STRIP + '/press')).json()).do, P = Spicetify.Player;
+        if (!what) continue;
+        ({ next: () => P.next(), back: () => P.back(), play: () => P.togglePlay() })[what]?.();
+        setTimeout(tellStrip, 120);
+      }
+    } catch (_) { /* it was closed; the next tellStrip that reaches it listens again */ }
+    stripListens = false;
+  }
+  /* The cover as a small PNG with round corners, in just the size it has there. */
+  async function stripCover(size) {
+    const image = new Image(), canvas = el('canvas', { width: size, height: size }), pen = canvas.getContext('2d');
+    image.crossOrigin = 'anonymous';
+    image.src = coverUrl() || '';
+    try { await image.decode(); } catch (_) { return ''; }
+    pen.beginPath(); pen.roundRect(0, 0, size, size, size * 0.16); pen.clip();
+    pen.imageSmoothingQuality = 'high';
+    pen.drawImage(image, 0, 0, size, size);
+    return canvas.toDataURL('image/png').split(',')[1];
   }
 
   /* Gives every word a start and an end. Real word times are used where Spotify has
@@ -2634,7 +3204,7 @@ void main(){
       pen.setTransform(1, 0, 0, 1, x, y);
       pen.beginPath();
       if (s.kind === 'sparkle') {
-        const r = s.size * (ui === side ? 0.6 : 1) * Math.sin(Math.PI * t), w = r * 0.17;
+        const r = s.size * (ui === side || ui === mini ? 0.55 : 1) * Math.sin(Math.PI * t), w = r * 0.17;
         pen.globalAlpha = fade * (0.7 + 0.3 * Math.sin(s.age * 22 + s.turn * 6));
         for (let i = 0; i < 4; i++) { pen.rotate(Math.PI / 2); pen.lineTo(r, 0); pen.lineTo(w, w); }
         pen.fill();
@@ -2658,18 +3228,22 @@ void main(){
 
   /* Spicetify's own Topbar and Playbar slots depend on class names it has not
      mapped for every Spotify release, so attach to Spotify's test ids instead. */
-  const pageButton = el('button', { type: 'button', className: 'rooms-open', title: 'Lyrics here, in the normal window', ariaLabel: 'Opaline lyrics', textContent: 'Lyrics',
-    onclick() { if (player) closePlayer(); else openPlayer(null, true); } });
+  const pageButton = el('button', { type: 'button', className: 'rooms-open', title: 'Lyrics here, in the normal window', ariaLabel: 'Room Alone lyrics', textContent: 'Lyrics',
+    onclick: togglePage });
   const barButtons = el('span', { id: 'rooms-buttons' },
     el('button', { type: 'button', className: 'rooms-open', title: 'Full screen with album art and lyrics', onclick: openPlayer,
-      innerHTML: icon('M1 3h7v7H1zM10 3h5v1.5h-5zm0 2.75h5v1.5h-5zM10 8.5h3v1.5h-3zM1 12h14v1.5H1z') + 'Opaline' }));
-  barButtons.append(pageButton);
+      innerHTML: icon('M1 3h7v7H1zM10 3h5v1.5h-5zm0 2.75h5v1.5h-5zM10 8.5h3v1.5h-3zM1 12h14v1.5H1z') + 'Rooms' }));
+  const popButton = iconButton('Pop-out player: a small window that stays on top', 'M1 2h14v5h-2V4H3v8h4v2H1zM8 8h7v6H8z', togglePop);
+  const stripButton = iconButton('Lyrics on the Windows taskbar', 'M1 2h14v12H1zM2.500 3.500v6h11v-6zM3 11v1.500h6V11z', () => setFlag('strip', !stripOn()));
+  stripButton.dataset.flag = 'strip';
+  stripButton.setAttribute('aria-pressed', String(stripOn()));
+  barButtons.append(pageButton, popButton, stripButton);
   barButtons.style.cssText = 'display:inline-flex;align-items:center;flex:none';
   const styleButton = el('div', { id: 'rooms-topbar' },
-    iconButton('Opaline: style and font', 'M1 2h2v12H1zm4 0h2v12H5zm4 0h2v12H9zm4 0h2v12h-2z', togglePopup));
+    iconButton('Room Alone: style and font', 'M1 2h2v12H1zm4 0h2v12H5zm4 0h2v12H9zm4 0h2v12h-2z', togglePopup));
 
   function mount() {
-    mountSide();
+    mountSide(); orderSide();
     const bar = document.querySelector('[data-testid="now-playing-bar"]');
     if (bar && !bar.contains(barButtons)) {
       const anchor = bar.querySelector('[data-testid="volume-bar"]') || bar.querySelector('[data-testid="control-button-queue"]');
@@ -2697,9 +3271,15 @@ void main(){
   // ---------------------------------------------------------------- start --
 
   document.head.append(el('style', { id: 'rooms-style', textContent: CSS }));
+  const corner = el('div', { id: 'rooms-corner' }, el('i'), el('i'), el('i'));
   document.body.prepend(backdrop, record);
+  document.body.append(corner);
+  /* The three buttons are 133 units wide at any zoom, and only Windows has them there. */
+  const sizeCorner = () => corner.style.setProperty('--rooms-corner', /Windows/.test(navigator.userAgent) && !document.fullscreenElement ? (135 * innerWidth / outerWidth).toFixed(1) + 'px' : '0px');
+  sizeCorner();
+  addEventListener('resize', sizeCorner);
 
-  if (localStorage.getItem(KEY) === null) localStorage.setItem('rooms:tour', 'new');
+  if (localStorage.getItem(KEY) === null) { localStorage.setItem('rooms:tour', 'new'); if (localStorage.getItem('rooms:fall') === null) localStorage.setItem('rooms:fall', 'season'); }
   setRoom(localStorage.getItem(KEY) || 'surprise');
   const savedFont = localStorage.getItem(FONT_KEY) || 'surprise';
   setFont(savedFont);
@@ -2708,9 +3288,10 @@ void main(){
     for (const [id, label, family, names] of LOCAL_FONTS) {
       try {
         const [size, up, down] = FIT[family];
-        const face = new FontFace(family, (window.RoomsFonts && RoomsFonts[family]) || names.map(n => `local("${n}")`).join(','),
-          { unicodeRange: LETTERS, sizeAdjust: size + '%', ascentOverride: up + '%', descentOverride: down + '%', lineGapOverride: '0%' });
-        document.fonts.add(await face.load());
+        const made = [family, (window.RoomsFonts && RoomsFonts[family]) || names.map(n => `local("${n}")`).join(','),
+          { unicodeRange: LETTERS, sizeAdjust: size + '%', ascentOverride: up + '%', descentOverride: down + '%', lineGapOverride: '0%' }];
+        document.fonts.add(await new FontFace(...made).load());
+        ownFonts.push(made);
         FONTS.splice(1, 0, [id, label, family, 'Inter']);
       } catch (_) { /* not on this PC */ }
     }
@@ -2718,10 +3299,10 @@ void main(){
   })();
 
   Spicetify.Player.addEventListener('songchange', () => { surprise(); refresh(); showSong(); });
-  Spicetify.Player.addEventListener('onplaypause', showPlaying);
+  Spicetify.Player.addEventListener('onplaypause', () => { touch(); showPlaying(); });
   document.addEventListener('keydown', onKey);
   document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && player && player.full) closePlayer(); checkOthers(); });
-  document.addEventListener('click', e => { if (popup && !popup.contains(e.target)) togglePopup(); });
+  document.addEventListener('click', e => { if (popup && !tour && !popup.contains(e.target)) togglePopup(); });
 
   // ponytail: 1s poll for page changes and rebuilt layout; a body-wide observer would fire constantly.
   /* Spicetify's player calls throw until Spotify has finished starting, so each
@@ -2732,6 +3313,13 @@ void main(){
       try { step(); } catch (_) { /* tried again next second */ }
     }
   }
-  setInterval(refresh, 1000);
+  setInterval(() => { rest(); if (!nap || mini) refresh(); tellStrip(); }, 1000);
+  document.addEventListener('visibilitychange', rest);
+  addEventListener('focus', touch);
+  // Already on Home, its button changes nothing that History could tell openPage about.
+  addEventListener('click', e => { if (player && player.page && e.target.closest && e.target.closest('[data-testid="home-button"]')) closePlayer(); }, true);
+  for (const kind of ['pointermove', 'pointerdown', 'wheel', 'keydown']) addEventListener(kind, () => { here = Date.now(); touch(); }, { passive: true, capture: true });
+  addEventListener('resize', () => { if (tour) tour.place(); });
   refresh();
+  rest();
 })();

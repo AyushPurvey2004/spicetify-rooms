@@ -1,1 +1,6 @@
 test/
+taskbar/strip-place.json
+taskbar/strip-errors.txt
+logo/*
+!logo/room-alone.svg
+!logo/room-alone-white.svg
