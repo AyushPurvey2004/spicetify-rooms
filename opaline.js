@@ -1,6 +1,6 @@
 // NAME: Room Alone
 // AUTHOR: Mr.@10ne
-// VERSION: 1.33.0
+// VERSION: 1.33.1
 // DESCRIPTION: Moving styles, fonts and a full-screen lyrics player for Spotify, coloured by whatever is playing.
 
 (function Rooms() {
@@ -1544,8 +1544,8 @@ void main(){
   const iconButton = (label, path, onclick, extra = '') =>
     el('button', { type: 'button', className: 'rooms-icon ' + extra, title: label, ariaLabel: label, innerHTML: icon(path), onclick });
 
-  /* The logo: ROOM, and in softer lines what makes ALONE of the same letters: the bar of A in the leg of R, L before the O, N inside M, E on its side. */
-  const logo = () => el('div', { className: 'rooms-logo', role: 'img', ariaLabel: 'Room Alone', innerHTML: `<svg viewBox="-2 -2 531 194" fill="#fff" fill-rule="evenodd"><path d="M0 0h18v190h-18z"/><path d="M17 0H52a42 47.5 0 0 1 0 95H17zM17 4V91H43a32 43.5 0 0 0 0-87z"/><path d="M15 94H35C54 133 62 176.7 104 187.15C105 190 100 190 94 190C58 192 44 157.7 15 94z"/><g transform="translate(116)"><path d="M50 0a50 95 0 0 1 0 190a50 95 0 0 1 0-190zM50 4a32 91 0 0 0 0 182a32 91 0 0 0 0-182z"/></g><g transform="translate(230)"><path d="M50 0a50 95 0 0 1 0 190a50 95 0 0 1 0-190zM50 4a32 91 0 0 0 0 182a32 91 0 0 0 0-182z"/></g><g transform="translate(344)"><path d="M0 0h4.5v190h-4.5z"/><path d="M0 0h20L75 190h-20z"/><path d="M126.5 0h4.5L69.5 190h-4.5z"/><path d="M114 0h18v190h-18z"/></g><path opacity=".62" d="M17 143h30v4h-30zM108 0h4v190h-4zM112 186h84v4h-84zM409 0h4v182h-4zM475 0h52v4h-52zM475 92h40v4h-40zM475 186h52v4h-52z"/></svg>` });
+  /* The logo: ROOM, and in softer lines what makes ALONE of the same letters: the bar of A in the leg of R, L before the O, an O of its own, N inside M, E on its side. */
+  const logo = () => el('div', { className: 'rooms-logo', role: 'img', ariaLabel: 'Room Alone', innerHTML: `<svg viewBox="-2 -2 531 194" fill="#fff" fill-rule="evenodd"><path d="M0 0h18v190h-18z"/><path d="M17 0H52a42 47.5 0 0 1 0 95H17zM17 4V91H43a32 43.5 0 0 0 0-87z"/><path d="M15 94H35C54 133 62 176.7 104 187.15C105 190 100 190 94 190C58 192 44 157.7 15 94z"/><g transform="translate(116)"><path d="M50 0a50 95 0 0 1 0 190a50 95 0 0 1 0-190zM50 4a32 91 0 0 0 0 182a32 91 0 0 0 0-182z"/></g><g transform="translate(344)"><path d="M0 0h4.5v190h-4.5z"/><path d="M0 0h20L75 190h-20z"/><path d="M126.5 0h4.5L69.5 190h-4.5z"/><path d="M114 0h18v190h-18z"/></g><g opacity=".62"><path d="M17 143h30v4h-30zM108 0h4v190h-4zM112 186h84v4h-84zM409 0h4v182h-4zM475 0h52v4h-52zM475 92h40v4h-40zM475 186h52v4h-52z"/><g transform="translate(230)"><path d="M50 0a50 95 0 0 1 0 190a50 95 0 0 1 0-190zM50 4a46 91 0 0 0 0 182a46 91 0 0 0 0-182z"/></g></g></svg>` });
 
   const current = kind => (kind === 'font' || kind === 'room' ? localStorage.getItem(kind === 'font' ? FONT_KEY : KEY) : stored(kind));
   function markPressed() {
